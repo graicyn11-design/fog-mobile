@@ -1,7 +1,8 @@
-name: Build Fog
+name: Build Flackle
 
-# Builds an installable Android APK and an unsigned iOS IPA, then publishes both as a release.
-# The first run also unpacks fog-mobile.zip (uploaded through the website) into real source files.
+# Builds an installable Android APK and an unsigned iOS IPA. The APK is opened on an Android
+# emulator first; a release is only published if the app launches and stays open.
+# Uploading source.zip through the website replaces the source with its contents.
 
 on:
   push:
@@ -25,15 +26,16 @@ jobs:
       - id: unzip
         shell: bash
         run: |
-          if [ -f fog-mobile.zip ]; then
-            unzip -o -q fog-mobile.zip -d .
-            rm -f fog-mobile.zip
+          if [ -f source.zip ]; then
+            git ls-files -z | grep -zv '^\.github/' | grep -zv '^source\.zip$' | xargs -0 -r git rm -q --
+            unzip -o -q source.zip -d .
+            rm -f source.zip
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
       - if: ${{ steps.unzip.outputs.changed == 'true' }}
         uses: stefanzweifel/git-auto-commit-action@v5
         with:
-          commit_message: Unpack Fog source from fog-mobile.zip
+          commit_message: Replace source with source.zip
       - id: commit
         shell: bash
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
@@ -41,7 +43,7 @@ jobs:
   android:
     needs: unpack
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
         with:
@@ -54,17 +56,50 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
       - run: npm ci
       - run: npx expo prebuild --platform android --no-install
       - name: Build APK
         working-directory: android
         shell: bash
-        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,armeabi-v7a
-      - run: cp android/app/build/outputs/apk/release/app-release.apk Fog.apk
+        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,armeabi-v7a,x86_64
+      - run: cp android/app/build/outputs/apk/release/app-release.apk Flackle.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: Fog-android
-          path: Fog.apk
+          name: Flackle-android
+          path: Flackle.apk
+
+  android-smoke:
+    needs: [unpack, android]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.unpack.outputs.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: Flackle-android
+      - name: Enable KVM
+        shell: bash
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Open the app on an emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash scripts/smoke-android.sh Flackle.apk com.flackle.mobile smoke
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-android
+          path: smoke
 
   ios:
     needs: unpack
@@ -97,19 +132,20 @@ jobs:
           APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
           mkdir -p Payload
           cp -R "$APP" Payload/
-          zip -qry Fog-unsigned.ipa Payload
+          zip -qry Flackle-unsigned.ipa Payload
       - uses: actions/upload-artifact@v4
         with:
-          name: Fog-ios
-          path: Fog-unsigned.ipa
+          name: Flackle-ios
+          path: Flackle-unsigned.ipa
 
   release:
-    needs: [android, ios]
-    if: ${{ always() && (needs.android.result == 'success' || needs.ios.result == 'success') }}
+    needs: [android, android-smoke, ios]
+    if: ${{ always() && needs.android-smoke.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
+          pattern: Flackle-*
           path: out
           merge-multiple: true
       - name: Publish release
@@ -117,10 +153,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v1.1.0-build${{ github.run_number }}"
+          TAG="v1.2.0-build${{ github.run_number }}"
           cat > notes.md <<'EOF'
-          **Android:** download `Fog.apk` on your phone and open it. Allow installs from your browser or Files app if Android asks.
+          **Android:** download `Flackle.apk` on your phone and open it. Allow installs from your browser or Files app if Android asks. This build was opened on an Android emulator before publishing.
 
-          **iPhone:** `Fog-unsigned.ipa` isn't signed by Apple, so it needs a sideloading app such as AltStore, SideStore or Sideloadly, which signs it with your own Apple ID. With a free Apple ID the app must be refreshed every 7 days.
+          **iPhone:** `Flackle-unsigned.ipa` isn't signed by Apple, so it needs a sideloading app such as AltStore, SideStore or Sideloadly, which signs it with your own Apple ID. With a free Apple ID the app must be refreshed every 7 days.
           EOF
-          gh release create "$TAG" out/* --repo "${{ github.repository }}" --title "Fog 1.1.0 (build ${{ github.run_number }})" --notes-file notes.md --latest
+          gh release create "$TAG" out/* --repo "${{ github.repository }}" --title "Flackle 1.2.0 (build ${{ github.run_number }})" --notes-file notes.md --latest
