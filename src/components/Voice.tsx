@@ -33,12 +33,16 @@ export function VoiceHost() {
   // react-native-webview types it as a plain function component, so React 19's types don't list
   // `ref`; it is still forwarded at runtime. Typed to the one method used.
   const web = useRef<{ injectJavaScript(js: string): void }>(null);
+  const [crashes, setCrashes] = useState(0);
 
   useEffect(() => {
     if (command) web.current?.injectJavaScript(command.js);
   }, [command]);
 
   if (status === "idle" || demo || Platform.OS === "web") return null;
+
+  // The system can stop the page's process while you're in another app: reload instead of crashing.
+  const recover = () => setCrashes((n) => n + 1);
 
   const onMessage = (e: WebViewMessageEvent) => {
     try {
@@ -70,6 +74,9 @@ export function VoiceHost() {
         injectedJavaScriptBeforeContentLoaded={ONLY_FLACKLE}
         injectedJavaScriptBeforeContentLoadedForMainFrameOnly
         onMessage={onMessage}
+        onRenderProcessGone={recover}
+        onContentProcessDidTerminate={recover}
+        key={crashes}
         sharedCookiesEnabled
         thirdPartyCookiesEnabled
         domStorageEnabled

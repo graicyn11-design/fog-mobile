@@ -14,6 +14,8 @@ Every push to `main` builds both apps on GitHub and, if the Android build opens 
 - **Chat:**
   - servers, channels, DMs and group DMs, with live messages
   - replies, edits, deletes, typing indicators, unread badges, and copying text or IDs
+  - live messages travel over flackle.com's own connection, run in a hidden web view, so they sign in the same way the site does. If that can't connect within 30 seconds, the app connects directly instead. **You → Diagnostics** shows which one is in use.
+- **GIFs:** the smiley button in the message box opens Emoji and GIFs tabs with GIF search. GIF links in messages play inline.
 - **Photos and files:** send from your library, the camera or Files, with a preview first and upload progress.
 - **Reactions:** quick reactions on long press, a full emoji picker, and tap a reaction to add or remove yours.
 - **Voice channels:** see who's in each one and join with one tap. Mute, deafen and leave controls, speaking rings, and an in-call bar on every screen.
@@ -41,14 +43,17 @@ npx expo start      # scan the QR code with the Expo Go app
 
 **Sign in** opens flackle.com itself inside the app. The app never stores your password. It keeps only the session Flackle gives you, in the phone's Keychain or Keystore.
 
+If you switch to your authenticator app for a code, sign-in picks up where you left off, even if the phone closed the app in the meantime. Copy the code, come back and tap **Paste code** to fill it in.
+
 ## Feature setup (once, after signing in)
 
-Text messaging follows Flackle's known protocol. Reactions, uploads and voice start with sensible defaults. Open **You → Set up reactions, uploads & voice** and, on flackle.com inside the app:
+Text messaging follows Flackle's known protocol. Reactions, uploads and voice start with sensible defaults. GIFs use Flackle's GIF search once the app has seen it. Open **You → Set up reactions, uploads, GIFs & voice** and, on flackle.com inside the app:
 
 1. React to a message.
 2. Remove that reaction.
 3. Send a picture.
-4. Join a voice channel, then leave it.
+4. Search for a GIF.
+5. Join a voice channel, then leave it.
 
 The app records only field names and kinds, never message text, and then uses Flackle's exact requests. **You → Diagnostics** shows the connection status and what was learned. Its **Copy report** button copies them without secrets.
 

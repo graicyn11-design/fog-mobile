@@ -5,12 +5,13 @@
 import { AppState, type AppStateStatus } from "react-native";
 
 import { ORIGIN } from "./endpoints";
-import { bearerFromStorage, type Session } from "./session";
-import type { ConnectionState, Frame } from "./types";
+import type { Session } from "./session";
+import type { ConnectionState, Frame, Transport } from "./types";
 
 const MAX_QUEUE = 50;
 
-export class Gateway {
+export class Gateway implements Transport {
+  readonly kind = "direct";
   private ws: WebSocket | null = null;
   private attempts = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -81,10 +82,10 @@ export class Gateway {
     this.timer = null;
     this.setState(this.attempts ? "reconnecting" : "connecting");
 
+    // Cookies are added by the platform's own cookie store; adding them here too would send two
+    // Cookie headers. Only a header Flackle's web app really used is passed on.
     const headers: Record<string, string> = { Origin: ORIGIN };
-    const auth = this.session.headers["authorization"] ?? (bearerFromStorage(this.session.storageTokens) && `Bearer ${bearerFromStorage(this.session.storageTokens)}`);
-    if (auth) headers.Authorization = auth;
-    if (this.session.cookie) headers.Cookie = this.session.cookie;
+    if (this.session.headers["authorization"]) headers.Authorization = this.session.headers["authorization"];
 
     let ws: WebSocket;
     try {

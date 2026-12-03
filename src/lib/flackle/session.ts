@@ -58,6 +58,76 @@ export async function clearSession(): Promise<void> {
   else await AsyncStorage.removeItem(KEY);
 }
 
+// ---------- sign-in in progress ----------
+// Saved as you go, so if the phone stops the app while you're getting a code from your
+// authenticator, reopening it continues on the sign-in page instead of starting over.
+
+const PENDING = "flackle.signin.pending.v1";
+
+export interface PendingSignIn {
+  session: Session;
+  href: string;
+}
+
+export async function savePendingSignIn(p: PendingSignIn): Promise<void> {
+  const raw = JSON.stringify(p);
+  if (useSecure) await SecureStore.setItemAsync(PENDING, raw);
+  else await AsyncStorage.setItem(PENDING, raw);
+}
+
+export async function loadPendingSignIn(): Promise<PendingSignIn | null> {
+  try {
+    const raw = useSecure ? await SecureStore.getItemAsync(PENDING) : await AsyncStorage.getItem(PENDING);
+    if (!raw) return null;
+    const p = JSON.parse(raw);
+    return { session: { ...emptySession(), ...p.session }, href: String(p.href || "") };
+  } catch {
+    return null;
+  }
+}
+
+export async function clearPendingSignIn(): Promise<void> {
+  if (useSecure) await SecureStore.deleteItemAsync(PENDING).catch(() => {});
+  else await AsyncStorage.removeItem(PENDING).catch(() => {});
+}
+
+/**
+ * Fills a one-time code into the page: the focused box, a box that looks like a code field, or a
+ * row of single-character boxes. Uses the native value setter so React-style forms notice.
+ */
+export const fillCodeScript = (code: string) => `
+(function (code) {
+  var report = function (n) { try { window.ReactNativeWebView.postMessage(JSON.stringify({ appOtp: 1, filled: n })); } catch (e) {} };
+  var setVal = function (el, v) {
+    var proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, "value").set.call(el, v);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  var usable = function (el) {
+    var r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && !el.disabled && !el.readOnly && /^(text|tel|number|password|)$/i.test(el.getAttribute("type") || "");
+  };
+  var inputs = [].slice.call(document.querySelectorAll("input")).filter(usable);
+  var boxes = inputs.filter(function (el) { return el.maxLength === 1; });
+  if (boxes.length >= 4) {
+    for (var i = 0; i < boxes.length && i < code.length; i++) { boxes[i].focus(); setVal(boxes[i], code[i]); }
+    return report(Math.min(boxes.length, code.length));
+  }
+  var a = document.activeElement;
+  var target = a && a.tagName === "INPUT" && usable(a) ? a : null;
+  if (!target) target = inputs.filter(function (el) {
+    var hint = [el.name, el.id, el.placeholder, el.getAttribute("aria-label"), el.getAttribute("autocomplete")].join(" ");
+    return /one-time-code|code|otp|totp|2fa|mfa|token|verif|authenticat/i.test(hint) || el.inputMode === "numeric";
+  })[0] || (inputs.length === 1 ? inputs[0] : null);
+  if (!target) return report(0);
+  target.focus();
+  setVal(target, code);
+  report(code.length);
+})(${JSON.stringify(code)});
+true;
+`;
+
 // ---------- capture inside flackle.com ----------
 
 /** Redacted structure of a JSON value: keys and kinds, never message text. */
@@ -65,7 +135,7 @@ export type Shape = any;
 
 /** Messages posted by CAPTURE_SCRIPT from inside the page. */
 export type CaptureEvent =
-  | { kind: "http"; data: { url: string; method: string; status: number; headers: Record<string, string>; contentType?: string; body?: Shape; response?: Shape } }
+  | { kind: "http"; data: { url: string; method: string; status: number; headers: Record<string, string>; contentType?: string; body?: Shape; response?: Shape; gif?: boolean } }
   | { kind: "ws"; data: { url: string } }
   | { kind: "wsframe"; data: Frame }
   | { kind: "frame"; data: { dir: "in" | "out"; type: string; shape: Shape } }
@@ -89,6 +159,7 @@ export const CAPTURE_SCRIPT = `
   };
   var AUTH_HEADER = /^(authorization|x-[\\w-]*(token|auth|session|csrf)[\\w-]*)$/i;
   var API = /\\/api\\//;
+  var GIF = /tenor\\.googleapis\\.com|g\\.tenor\\.com|api\\.tenor\\.com|api\\.giphy\\.com|api\\.klipy\\.com|\\/gifs?(\\/|\\?|$)|tenor|giphy|klipy/i;
   var AUTH_FRAME = /auth|identify|hello|login|session|token|ready|resume|init|connect|subscribe/i;
   var KEEP = /^(type|kind|emoji|emoji_name|emoji_id|reaction|action|op|event|status|state|muted|deafened|self_mute|self_deaf|speaking|content_type|mime_type|method)$/i;
   var tpl = function (p) { return String(p).replace(/\\/\\d{3,}(?=\\/|$)/g, "/:id"); };
@@ -137,9 +208,10 @@ export const CAPTURE_SCRIPT = `
     } catch (e) {}
     var p = nativeFetch.apply(this, arguments);
     p.then(function (res) {
-      if (!API.test(url)) return;
-      var send = function (resp) { post("http", { url: url, method: method, status: res.status, headers: headers, contentType: ctype, body: body, response: resp }); };
-      if (method === "GET") return send();
+      var gif = GIF.test(url);
+      if (!API.test(url) && !gif) return;
+      var send = function (resp) { post("http", { url: url, method: method, status: res.status, headers: gif ? {} : headers, contentType: ctype, body: body, response: resp, gif: gif }); };
+      if (method === "GET" && !gif) return send();
       res.clone().json().then(function (j) { send(shape(j)); }, function () { send(); });
     }, function () {});
     return p;
@@ -159,9 +231,10 @@ export const CAPTURE_SCRIPT = `
       xhr.addEventListener("loadend", function () {
         try {
           var url = new URL(r.url, location.href).href;
-          if (!API.test(url)) return;
-          var resp; try { if (r.method !== "GET") resp = shape(JSON.parse(xhr.responseText)); } catch (e) {}
-          post("http", { url: url, method: r.method, status: xhr.status, headers: r.headers, contentType: r.contentType, body: r.body, response: resp });
+          var gif = GIF.test(url);
+          if (!API.test(url) && !gif) return;
+          var resp; try { if (r.method !== "GET" || gif) resp = shape(JSON.parse(xhr.responseText)); } catch (e) {}
+          post("http", { url: url, method: r.method, status: xhr.status, headers: gif ? {} : r.headers, contentType: r.contentType, body: r.body, response: resp, gif: gif });
         } catch (e) {}
       });
     }

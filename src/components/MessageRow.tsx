@@ -2,6 +2,7 @@ import { Image } from "expo-image";
 import { memo, useState } from "react";
 import { Linking, Pressable, Text, View } from "react-native";
 
+import { mediaInText } from "../lib/flackle/gifs";
 import type { Attachment, Message } from "../lib/flackle/types";
 import { useSettings } from "../lib/settings";
 import type { Theme } from "../lib/theme/useTheme";
@@ -60,6 +61,25 @@ function Reactions({ m, t, onToggle, onAdd }: { m: Message; t: Theme; onToggle: 
   );
 }
 
+/** An image or GIF linked in the message text, shown inline at its own shape. */
+function InlineMedia({ url, t, maxWidth }: { url: string; t: Theme; maxWidth: number }) {
+  const [ratio, setRatio] = useState(4 / 3);
+  const w = Math.min(maxWidth, 300);
+  return (
+    <Pressable onPress={() => !url.startsWith("data:") && Linking.openURL(url).catch(() => {})} style={{ marginTop: t.s(4) }}>
+      <Image
+        source={{ uri: url }}
+        autoplay
+        onLoad={(e) => e.source.width && e.source.height && setRatio(e.source.width / e.source.height)}
+        style={{ width: w, height: Math.min(w / ratio, w * 1.4), borderRadius: t.s(10), backgroundColor: t.c.surfaceAlt }}
+        contentFit="cover"
+        transition={120}
+        accessibilityLabel="GIF"
+      />
+    </Pressable>
+  );
+}
+
 function AttachmentView({ a, t, maxWidth, blur }: { a: Attachment; t: Theme; maxWidth: number; blur: boolean }) {
   const [revealed, setRevealed] = useState(!blur);
   const isImage = (a.contentType ?? "").startsWith("image") || /\.(png|jpe?g|gif|webp|avif|heic)(\?|$)/i.test(a.url);
@@ -115,6 +135,7 @@ export const MessageRow = memo(function MessageRow({
   const gutter = showAvatars ? t.s(avatarSize) + t.s(12) : 0;
   const padX = t.s(14);
   const mediaWidth = Math.min(t.width - gutter - padX * 2, t.wide ? 420 : 320);
+  const media = mediaInText(m.content);
   const head = flags.groupStart || !!m.replyTo || flags.dayBreak;
 
   return (
@@ -167,7 +188,10 @@ export const MessageRow = memo(function MessageRow({
                 <Text style={{ color: t.c.textFaint, fontSize: t.f(11.5) }}>{timeOf(m.createdAt, clock24)}</Text>
               </View>
             ) : null}
-            {m.content ? <MessageText content={m.content} t={t} myName={myName} /> : null}
+            {m.content && !media.onlyMedia ? <MessageText content={m.content} t={t} myName={myName} /> : null}
+            {media.urls.map((u) => (
+              <InlineMedia key={u.slice(0, 80)} url={u} t={t} maxWidth={mediaWidth} />
+            ))}
             {m.attachments.map((a, i) => (
               <AttachmentView key={a.url + i} a={a} t={t} maxWidth={mediaWidth} blur={false} />
             ))}

@@ -10,7 +10,7 @@ import { DemoBackend } from "./demo/demoBackend";
 import { useLearned } from "./flackle/learned";
 import { LiveBackend } from "./flackle/live";
 import { Rest } from "./flackle/rest";
-import { clearSession, loadSession, saveSession, type Session } from "./flackle/session";
+import { clearPendingSignIn, clearSession, loadPendingSignIn, loadSession, saveSession, type Session } from "./flackle/session";
 import { ensurePermission, initNotifications, registerPush } from "./notify";
 import { useSettings } from "./settings";
 import { useChat } from "./store";
@@ -21,6 +21,8 @@ const MODE_KEY = "flackle.mode.v1";
 
 interface Auth {
   ready: boolean;
+  /** A sign-in was interrupted (e.g. the phone closed the app during 2FA): reopen it. */
+  resumeSignIn: boolean;
   mode: Mode;
   session: Session | null;
   hydrate(): Promise<void>;
@@ -40,6 +42,7 @@ export const useAuth = create<Auth>()((set, get) => {
 
   return {
     ready: false,
+    resumeSignIn: false,
     mode: null,
     session: null,
 
@@ -61,7 +64,8 @@ export const useAuth = create<Auth>()((set, get) => {
         useChat.getState().start(new DemoBackend());
         return;
       }
-      set({ ready: true, mode: null });
+      const pending = await loadPendingSignIn();
+      set({ ready: true, mode: null, resumeSignIn: !!pending });
     },
 
     async signIn(session) {
@@ -73,6 +77,8 @@ export const useAuth = create<Auth>()((set, get) => {
     },
 
     async startDemo() {
+      await clearPendingSignIn();
+      set({ resumeSignIn: false });
       await AsyncStorage.setItem(MODE_KEY, "demo");
       set({ mode: "demo", session: null });
       useChat.getState().start(new DemoBackend());

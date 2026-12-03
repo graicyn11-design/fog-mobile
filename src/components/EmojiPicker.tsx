@@ -28,30 +28,57 @@ export async function rememberEmoji(e: string) {
   } catch {}
 }
 
-export function EmojiPicker({ visible, onClose, onPick }: { visible: boolean; onClose: () => void; onPick: (e: string) => void }) {
+/** Scrollable emoji grid (recent first). Used by the reaction picker and the composer sheet. */
+export function EmojiGrid({ onPick, width }: { onPick: (e: string) => void; width: number }) {
   const t = useTheme();
-  const insets = useSafeAreaInsets();
   const [recent, setRecent] = useState<string[]>([]);
 
   useEffect(() => {
-    if (!visible) return;
     AsyncStorage.getItem(RECENT_KEY)
       .then((raw) => setRecent(raw ? JSON.parse(raw) : []))
       .catch(() => {});
-  }, [visible]);
+  }, []);
 
   // Cells fill the width: 8 per row on a phone, more on wider screens.
-  const width = Math.min(t.width, 560);
   const perRow = Math.max(8, Math.floor((width - 24) / 48));
   const cell = Math.floor((width - 24) / perRow);
   const sections = [...(recent.length ? [["Recent", recent.join(" ")] as [string, string]] : []), ...CATEGORIES];
 
-  const pick = (e: string) => {
-    rememberEmoji(e);
-    onClose();
-    onPick(e);
-  };
+  return (
+    <ScrollView contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: t.s(16) }} keyboardShouldPersistTaps="handled">
+      {sections.map(([title, list]) => (
+        <View key={title}>
+          <Text style={{ color: t.c.textFaint, fontSize: t.f(12), fontWeight: "700", textTransform: "uppercase", letterSpacing: 0.5, marginTop: t.s(10), marginBottom: t.s(4), marginLeft: 4 }}>
+            {title}
+          </Text>
+          <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
+            {list.split(" ").filter(Boolean).map((e, i) => (
+              <Pressable
+                key={title + e + i}
+                onPress={() => {
+                  rememberEmoji(e);
+                  onPick(e);
+                }}
+                style={({ pressed }) => ({ width: cell, height: cell, alignItems: "center", justifyContent: "center", borderRadius: 10, backgroundColor: pressed ? t.c.surfaceAlt : "transparent" })}
+                accessibilityLabel={e}
+              >
+                <Text style={{ fontSize: Math.min(30, cell * 0.62) }} allowFontScaling={false}>
+                  {e}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        </View>
+      ))}
+    </ScrollView>
+  );
+}
 
+/** Bottom sheet for picking a reaction. */
+export function EmojiPicker({ visible, onClose, onPick }: { visible: boolean; onClose: () => void; onPick: (e: string) => void }) {
+  const t = useTheme();
+  const insets = useSafeAreaInsets();
+  const width = Math.min(t.width, 560);
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
       <Pressable style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.4)" }} onPress={onClose} accessibilityLabel="Close emoji picker" />
@@ -62,29 +89,15 @@ export function EmojiPicker({ visible, onClose, onPick }: { visible: boolean; on
         }}
       >
         <View style={{ alignSelf: "center", width: t.s(38), height: 4, borderRadius: 2, backgroundColor: t.c.border, marginVertical: t.s(8) }} />
-        <ScrollView contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: t.s(16) }}>
-          {sections.map(([title, list]) => (
-            <View key={title}>
-              <Text style={{ color: t.c.textFaint, fontSize: t.f(12), fontWeight: "700", textTransform: "uppercase", letterSpacing: 0.5, marginTop: t.s(10), marginBottom: t.s(4), marginLeft: 4 }}>
-                {title}
-              </Text>
-              <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
-                {list.split(" ").filter(Boolean).map((e, i) => (
-                  <Pressable
-                    key={title + e + i}
-                    onPress={() => pick(e)}
-                    style={({ pressed }) => ({ width: cell, height: cell, alignItems: "center", justifyContent: "center", borderRadius: 10, backgroundColor: pressed ? t.c.surfaceAlt : "transparent" })}
-                    accessibilityLabel={`React with ${e}`}
-                  >
-                    <Text style={{ fontSize: Math.min(30, cell * 0.62) }} allowFontScaling={false}>
-                      {e}
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
-            </View>
-          ))}
-        </ScrollView>
+        {visible ? (
+          <EmojiGrid
+            width={width}
+            onPick={(e) => {
+              onClose();
+              onPick(e);
+            }}
+          />
+        ) : null}
       </View>
     </Modal>
   );

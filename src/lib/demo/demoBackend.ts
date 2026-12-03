@@ -3,7 +3,8 @@
 // paths (acks, edits, deletes, typing) get exercised too.
 
 import { frames } from "../flackle/endpoints";
-import type { Backend, Channel, ConnectionState, Conversation, Frame, Id, LocalFile, Message, MessagePage, Scope, Server, Uploaded, User } from "../flackle/types";
+import type { Backend, Channel, ConnectionState, Conversation, Frame, Gif, Id, LocalFile, Message, MessagePage, Scope, Server, Uploaded, User } from "../flackle/types";
+import { DEMO_GIFS } from "./demoGifs";
 import { scopeKey } from "../flackle/types";
 
 const me: User = { id: "1000", username: "you", displayName: "You" };
@@ -182,6 +183,13 @@ export class DemoBackend implements Backend {
       const p = scope.kind === "dm" ? { conversation_id: scope.conversationId } : { channel_id: scope.channelId, server_id: scope.serverId };
       this.later(1400, () => this.emit?.({ type: scope.kind === "dm" ? "reaction_added" : "channel_reaction_added", payload: { ...p, message_id: messageId, emoji, user_id: people[1].id } }));
     }
+  }
+
+  async gifs(query: string): Promise<Gif[]> {
+    await new Promise((r) => setTimeout(r, 200));
+    const q = query.trim().toLowerCase();
+    const list = q ? DEMO_GIFS.filter((g) => g.tags.includes(q) || g.id.includes(q)) : DEMO_GIFS;
+    return list.map((g) => ({ id: g.id, url: g.url, preview: g.url, width: 160, height: 120 }));
   }
 
   upload(_scope: Scope, file: LocalFile, onProgress: (p: number) => void): Promise<Uploaded> {

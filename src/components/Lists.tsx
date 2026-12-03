@@ -6,6 +6,7 @@ import { FlatList, Pressable, RefreshControl, ScrollView, SectionList, Text, Tex
 import type { Channel, Conversation, Id } from "../lib/flackle/types";
 import { useSettings } from "../lib/settings";
 import { serverUnread, useChat } from "../lib/store";
+import { previewOf } from "../lib/flackle/gifs";
 import { useTheme } from "../lib/theme/useTheme";
 import { shortStamp } from "../lib/util/format";
 import { useVoice } from "../lib/voice";
@@ -232,7 +233,7 @@ export function ConversationList({ onOpen, activeId }: { onOpen: (c: Conversatio
               </View>
               <View style={{ flexDirection: "row", alignItems: "center", gap: t.s(8), marginTop: t.s(2) }}>
                 <Text style={{ flex: 1, color: n ? t.c.text : t.c.textMuted, fontSize: t.f(14) }} numberOfLines={1}>
-                  {item.lastMessagePreview ?? (item.members.length > 2 ? `${item.members.length} members` : " ")}
+                  {item.lastMessagePreview ? previewOf(item.lastMessagePreview) : item.members.length > 2 ? `${item.members.length} members` : " "}
                 </Text>
                 <Badge count={n} />
               </View>

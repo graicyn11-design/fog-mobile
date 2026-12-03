@@ -24,7 +24,16 @@ export interface LearnedFrame {
   shape: Shape;
 }
 
+/** GIF search/trending request seen on flackle.com; "{q}" marks where the search text goes. */
+export interface LearnedGif {
+  kind: "search" | "trending";
+  url: string;
+  /** On Flackle's own API (send the session) or a GIF provider directly. */
+  flackle: boolean;
+}
+
 export interface Learned {
+  gifs: LearnedGif[];
   calls: LearnedCall[];
   frames: LearnedFrame[];
   sockets: string[];
@@ -34,7 +43,7 @@ export interface Learned {
 }
 
 const KEY = "flackle.learned.v1";
-const empty = (): Learned => ({ calls: [], frames: [], sockets: [], rtcSeen: false });
+const empty = (): Learned => ({ gifs: [], calls: [], frames: [], sockets: [], rtcSeen: false });
 
 interface LearnedStore extends Learned {
   loaded: boolean;
@@ -49,8 +58,8 @@ export const useLearned = create<LearnedStore>()((set, get) => {
   const save = () => {
     if (saveTimer) clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
-      const { calls, frames, sockets, rtcSeen, voicePage } = get();
-      AsyncStorage.setItem(KEY, JSON.stringify({ calls, frames, sockets, rtcSeen, voicePage })).catch(() => {});
+      const { gifs, calls, frames, sockets, rtcSeen, voicePage } = get();
+      AsyncStorage.setItem(KEY, JSON.stringify({ gifs, calls, frames, sockets, rtcSeen, voicePage })).catch(() => {});
     }, 300);
   };
   return {
@@ -70,7 +79,23 @@ export const useLearned = create<LearnedStore>()((set, get) => {
       switch (ev.kind) {
         case "http": {
           const m = ev.data.method.toUpperCase();
-          if (m === "GET" || ev.data.status >= 400) return;
+          if (ev.data.status >= 400) return;
+          if (m === "GET") {
+            if (!ev.data.gif) return;
+            let u: URL;
+            try {
+              u = new URL(ev.data.url);
+            } catch {
+              return;
+            }
+            // Keep the request's form, never the search text itself.
+            const qKey = ["q", "query", "search", "term", "s", "keyword"].find((k) => u.searchParams.has(k));
+            for (const k of ["pos", "offset", "cursor", "page", "next"]) u.searchParams.delete(k);
+            if (qKey) u.searchParams.set(qKey, "__Q__");
+            const gif: LearnedGif = { kind: qKey ? "search" : "trending", url: u.toString().replace("__Q__", "{q}"), flackle: /flackle\.com$/.test(u.hostname) };
+            set({ gifs: [...s.gifs.filter((g) => g.kind !== gif.kind), gif] });
+            return save();
+          }
           let path: string;
           try {
             const u = new URL(ev.data.url);
@@ -213,6 +238,9 @@ export function learnedSummary() {
     reactions: r.learned ? (r.mode === "frame" ? `frames ${r.add.dm} / ${r.remove.dm}` : `${r.add.method} ${r.add.path}`) : "default guess",
     uploads: u.learned ? `${u.method} ${u.paths[0]} (field "${u.fileField}", send "${u.sendKey}")` : "default guess",
     voice: useLearned.getState().voicePage ? `page ${useLearned.getState().voicePage}` : useLearned.getState().rtcSeen ? "voice seen, page unknown" : "not seen yet",
+    gifs: useLearned.getState().gifs.length
+      ? useLearned.getState().gifs.map((g) => `${g.kind}: ${g.flackle ? "Flackle API" : new URL(g.url).host}`).join(", ")
+      : "default guess",
     sockets: useLearned.getState().sockets,
   };
 }

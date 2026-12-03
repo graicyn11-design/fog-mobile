@@ -5,6 +5,7 @@ import { Platform, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { InAppBanner, NotificationRouter } from "../components/Banner";
+import { SocketHost } from "../components/SocketHost";
 import { VoiceHost } from "../components/Voice";
 import { useAuth } from "../lib/auth";
 import "../lib/backgroundCheck"; // defines the background task at startup, as required
@@ -78,6 +79,7 @@ export default function RootLayout() {
         <Stack.Screen name="teach" options={{ title: "Set up features", presentation: "modal" }} />
         <Stack.Screen name="voice/[serverId]/[channelId]" options={{ title: "Voice" }} />
       </Stack>
+      <SocketHost />
       <VoiceHost />
       <InAppBanner />
       {Platform.OS !== "web" ? <NotificationRouter /> : null}

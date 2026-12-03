@@ -331,9 +331,20 @@ export const useChat = create<Store>()((set, get) => {
     async start(backend) {
       get().stop();
       set({ backend, connection: "connecting" });
+      let wasOpen = false;
       backend.connect(
         (f) => get().handleFrame(f),
-        (connection) => set({ connection })
+        (connection) => {
+          const before = get().connection;
+          set({ connection });
+          if (connection !== "open") return;
+          if (wasOpen && before !== "open") {
+            get().loadConversations();
+            const key = get().activeScope;
+            if (key) get().reloadChat(key);
+          }
+          wasOpen = true;
+        }
       );
       const me = await backend.me().catch(() => null);
       if (get().backend !== backend) return;

@@ -2,7 +2,7 @@
 // uses for them (reactions, uploads, voice). Only field names and kinds are recorded.
 
 import { Stack, useRouter } from "expo-router";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Platform, Pressable, ScrollView, Text, View } from "react-native";
 import WebView, { type WebViewMessageEvent } from "react-native-webview";
 
@@ -18,6 +18,7 @@ function useSteps() {
   const frames = useLearned((s) => s.frames);
   const calls = useLearned((s) => s.calls);
   const voicePage = useLearned((s) => s.voicePage);
+  const gifs = useLearned((s) => s.gifs);
   const rtcSeen = useLearned((s) => s.rtcSeen);
   const out = frames.filter((f) => f.dir === "out");
   const remove = (t: string) => /remove|delete|unreact|clear|undo/i.test(t);
@@ -28,6 +29,7 @@ function useSteps() {
     { done: react, title: "React to any message", note: "Add an emoji reaction." },
     { done: unreact, title: "Remove that reaction", note: "Tap the same reaction again." },
     { done: upload, title: "Send a picture", note: "Any small image, in any chat." },
+    { done: gifs.some((g) => g.kind === "search"), title: "Search for a GIF", note: "Open the GIF picker and search for anything." },
     { done: !!voicePage, partial: rtcSeen && !voicePage, title: "Join a voice channel, then leave", note: "Wait until it says you're connected." },
   ];
 }
@@ -39,6 +41,7 @@ export default function Teach() {
   const load = useLearned((s) => s.load);
   const steps = useSteps();
   const doneCount = steps.filter((s) => s.done).length;
+  const [webKey, setWebKey] = useState(0);
 
   useEffect(() => {
     load();
@@ -67,7 +70,7 @@ export default function Teach() {
       <View style={{ backgroundColor: t.c.surface, borderBottomWidth: 1, borderBottomColor: t.c.border, maxHeight: t.height * 0.34 }}>
         <ScrollView contentContainerStyle={{ padding: t.s(12), gap: t.s(6) }}>
           <Text style={{ color: t.c.textMuted, fontSize: t.f(12.5), lineHeight: t.f(17) }}>
-            Do these once on Flackle below. The app records which requests Flackle makes (field names only, never what you write) so it can do the same natively. {doneCount}/4 done.
+            Do these once on Flackle below. The app records which requests Flackle makes (field names only, never what you write) so it can do the same natively. {doneCount}/{steps.length} done.
           </Text>
           {steps.map((s) => (
             <View key={s.title} style={{ flexDirection: "row", alignItems: "center", gap: t.s(10) }}>
@@ -85,6 +88,9 @@ export default function Teach() {
         injectedJavaScriptBeforeContentLoaded={ONLY_FLACKLE}
         injectedJavaScriptBeforeContentLoadedForMainFrameOnly
         onMessage={onMessage}
+        key={webKey}
+        onRenderProcessGone={() => setWebKey((k) => k + 1)}
+        onContentProcessDidTerminate={() => setWebKey((k) => k + 1)}
         sharedCookiesEnabled
         thirdPartyCookiesEnabled
         domStorageEnabled

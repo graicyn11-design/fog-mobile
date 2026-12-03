@@ -235,7 +235,7 @@ export default function YouTab() {
 
         <Section title="Account">
           {mode === "live" ? (
-            <Row icon="construct-outline" label="Set up reactions, uploads & voice" note="Do each once on flackle.com so the app matches Flackle exactly." onPress={() => router.push("/teach")} />
+            <Row icon="construct-outline" label="Set up reactions, uploads, GIFs & voice" note="Do each once on flackle.com so the app matches Flackle exactly." onPress={() => router.push("/teach")} />
           ) : null}
           {mode === "live" ? <Row icon="pulse-outline" label="Diagnostics" note="Connection, discovered endpoints and recent events." onPress={() => router.push("/diagnostics")} /> : null}
           <Row icon="refresh-outline" label="Reset settings" onPress={reset} />

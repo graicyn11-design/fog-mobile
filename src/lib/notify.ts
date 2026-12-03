@@ -11,6 +11,7 @@ import * as Notifications from "expo-notifications";
 import { AppState, Platform } from "react-native";
 import { create } from "zustand";
 
+import { previewOf } from "./flackle/gifs";
 import type { Rest } from "./flackle/rest";
 import { HttpError } from "./flackle/rest";
 import { parseScope, type Message, type ScopeKey } from "./flackle/types";
@@ -82,7 +83,7 @@ function describe(msg: Message, key: ScopeKey): { title: string; mentionsMe: boo
 }
 
 const bodyOf = (msg: Message) =>
-  msg.content.trim() || (msg.attachments.length ? (msg.attachments.some((a) => (a.contentType ?? "").startsWith("image")) ? "📷 Photo" : "📎 Attachment") : "New message");
+  (msg.content.trim() && previewOf(msg.content.trim())) || (msg.attachments.length ? (msg.attachments.some((a) => (a.contentType ?? "").startsWith("image")) ? "📷 Photo" : "📎 Attachment") : "New message");
 
 export async function presentSystem(title: string, body: string, key: ScopeKey) {
   await Notifications.scheduleNotificationAsync({

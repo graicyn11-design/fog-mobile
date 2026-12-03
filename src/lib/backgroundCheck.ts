@@ -8,6 +8,7 @@ import * as Notifications from "expo-notifications";
 import * as TaskManager from "expo-task-manager";
 import { Platform } from "react-native";
 
+import { previewOf } from "./flackle/gifs";
 import { compareIds, listFrom, toConversation } from "./flackle/normalize";
 import { Rest } from "./flackle/rest";
 import { loadSession } from "./flackle/session";
@@ -32,7 +33,7 @@ if (Platform.OS !== "web") {
         if (!c.lastMessageId) continue;
         const before = seen[c.id];
         if (!firstRun && (!before || compareIds(c.lastMessageId, before) > 0)) {
-          const body = settings.notifyPreview === false ? "New message" : c.lastMessagePreview || "New message";
+          const body = settings.notifyPreview === false ? "New message" : (c.lastMessagePreview && previewOf(c.lastMessagePreview)) || "New message";
           await Notifications.scheduleNotificationAsync({
             content: { title: c.name, body, data: { scope: `d:${c.id}` }, sound: true },
             trigger: Platform.OS === "android" ? { channelId: CHANNEL_ID } : null,

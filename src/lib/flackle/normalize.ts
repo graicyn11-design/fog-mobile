@@ -143,6 +143,17 @@ export function toReactions(raw: any, meId?: string): Reaction[] | undefined {
   return out;
 }
 
+/**
+ * Only real edits count. Flackle sets updated_at on every message, so it's ignored unless an
+ * explicit "edited" flag says the text changed.
+ */
+function editedTime(m: J): number | undefined {
+  const explicit = first(toTime(m.edited_at), toTime(m.editedAt), toTime(m.edited_timestamp));
+  if (explicit) return explicit;
+  const flagged = m.edited === true || m.is_edited === true || m.isEdited === true;
+  return flagged ? (toTime(m.updated_at) ?? Date.now()) : undefined;
+}
+
 /** confirmed: id, content, sender{display_name, username}, is_deleted, channel_id / conversation_id. */
 export function toMessage(m: J, scope: ScopeKey): Message {
   const id = String(m.id);
@@ -154,7 +165,7 @@ export function toMessage(m: J, scope: ScopeKey): Message {
     author: toUser(m.sender ?? m.author ?? m.user),
     content: typeof m.content === "string" ? m.content : "",
     createdAt: first(toTime(m.created_at), toTime(m.createdAt), toTime(m.timestamp), toTime(m.sent_at), timeFromId(id)) ?? Date.now(),
-    editedAt: first(toTime(m.edited_at), toTime(m.editedAt), toTime(m.updated_at)),
+    editedAt: editedTime(m),
     attachments: toAttachments(m),
     reactions: toReactions(m.reactions ?? m.reaction_counts),
     replyTo: replyId

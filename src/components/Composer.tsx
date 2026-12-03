@@ -9,6 +9,7 @@ import { useSettings } from "../lib/settings";
 import { useChat } from "../lib/store";
 import { useTheme } from "../lib/theme/useTheme";
 import { toast } from "../lib/toast";
+import { ExpressionSheet, type ExpressionTab } from "./ExpressionSheet";
 import { Sheet } from "./Sheet";
 import { Icon } from "./ui";
 
@@ -44,6 +45,9 @@ export function Composer({
   const [text, setText] = useState("");
   const [files, setFiles] = useState<LocalFile[]>([]);
   const [picking, setPicking] = useState(false);
+  const [expr, setExpr] = useState<ExpressionTab | null>(null);
+  // Cursor position, when the text box has reported one since the last change.
+  const selection = useRef<{ start: number; end: number } | null>(null);
   const input = useRef<TextInputInstance>(null);
   const lastPing = useRef(0);
   const idle = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -65,6 +69,7 @@ export function Composer({
 
   const onChange = (v: string) => {
     setText(v);
+    selection.current = null;
     if (mode?.kind === "edit" || !v.trim()) return;
     const now = Date.now();
     if (now - lastPing.current > TYPING_EVERY) {
@@ -84,7 +89,14 @@ export function Composer({
   };
 
   const pickPhotos = async () => {
-    const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images", "videos"], allowsMultipleSelection: true, selectionLimit: MAX_FILES, quality: 0.85 });
+    const res = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ["images", "videos"],
+      allowsMultipleSelection: true,
+      selectionLimit: MAX_FILES,
+      quality: 1,
+      // Keep files as they are, so GIFs stay animated.
+      preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Current,
+    });
     if (!res.canceled) addFiles(res.assets.map(fromAsset));
   };
 
@@ -98,6 +110,19 @@ export function Composer({
   const pickFile = async () => {
     const res = await DocumentPicker.getDocumentAsync({ multiple: true, copyToCacheDirectory: true });
     if (!res.canceled) addFiles(res.assets.map((a) => ({ uri: a.uri, name: a.name, mimeType: a.mimeType ?? "application/octet-stream", size: a.size })));
+  };
+
+  const insertEmoji = (e: string) => {
+    const sel = selection.current;
+    const start = sel ? Math.min(sel.start, text.length) : text.length;
+    const end = sel ? Math.min(sel.end, text.length) : text.length;
+    onChange(text.slice(0, start) + e + text.slice(end));
+    selection.current = { start: start + e.length, end: start + e.length };
+  };
+
+  const sendGif = (url: string) => {
+    send(scope, url, mode?.kind === "reply" ? mode.target : undefined);
+    onCancelMode();
   };
 
   const submit = () => {
@@ -177,10 +202,12 @@ export function Composer({
             <Icon name="add" size={24} color={t.c.textMuted} />
           </Pressable>
         ) : null}
+        <View style={{ flex: 1, flexDirection: "row", alignItems: "flex-end", backgroundColor: t.c.surfaceAlt, borderRadius: t.s(21) }}>
         <TextInput
           ref={input}
           value={text}
           onChangeText={onChange}
+          onSelectionChange={(e) => (selection.current = e.nativeEvent.selection)}
           placeholder={placeholder}
           placeholderTextColor={t.c.textFaint}
           multiline
@@ -191,10 +218,9 @@ export function Composer({
             flex: 1,
             minHeight: t.s(42),
             maxHeight: t.s(140),
-            backgroundColor: t.c.surfaceAlt,
             color: t.c.text,
-            borderRadius: t.s(21),
-            paddingHorizontal: t.s(16),
+            paddingLeft: t.s(16),
+            paddingRight: t.s(4),
             paddingTop: Platform.OS === "ios" ? t.s(11) : t.s(8),
             paddingBottom: Platform.OS === "ios" ? t.s(11) : t.s(8),
             fontSize: t.f(15.5, true),
@@ -202,6 +228,17 @@ export function Composer({
           }}
           accessibilityLabel="Message"
         />
+        {mode?.kind !== "edit" ? (
+          <Pressable
+            onPress={() => setExpr("emoji")}
+            hitSlop={6}
+            accessibilityLabel="Emoji and GIFs"
+            style={{ width: t.s(40), height: t.s(42), alignItems: "center", justifyContent: "center" }}
+          >
+            <Icon name="happy-outline" size={23} color={t.c.textMuted} />
+          </Pressable>
+        ) : null}
+        </View>
         <Pressable
           onPress={submit}
           disabled={!canSend}
@@ -220,10 +257,18 @@ export function Composer({
         visible={picking}
         onClose={() => setPicking(false)}
         actions={[
+          { label: "GIF", icon: "film-outline", onPress: () => setTimeout(() => setExpr("gif"), 250) },
           { label: "Photo library", icon: "images-outline", onPress: () => pickPhotos().catch(() => toast("Couldn't open your photos")) },
           ...(Platform.OS === "web" ? [] : [{ label: "Take a photo", icon: "camera-outline" as const, onPress: () => takePhoto().catch(() => toast("Couldn't open the camera")) }]),
           { label: "File", icon: "document-attach-outline", onPress: () => pickFile().catch(() => toast("Couldn't open files")) },
         ]}
+      />
+      <ExpressionSheet
+        visible={!!expr}
+        initialTab={expr ?? "emoji"}
+        onClose={() => setExpr(null)}
+        onEmoji={insertEmoji}
+        onGif={(g) => sendGif(g.url)}
       />
     </View>
   );

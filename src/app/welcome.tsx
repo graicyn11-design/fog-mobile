@@ -1,4 +1,5 @@
 import { Redirect, useRouter } from "expo-router";
+import { useEffect } from "react";
 import { Platform, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -12,6 +13,16 @@ export default function Welcome() {
   const router = useRouter();
   const mode = useAuth((s) => s.mode);
   const startDemo = useAuth((s) => s.startDemo);
+  const resumeSignIn = useAuth((s) => s.resumeSignIn);
+
+  // Pick up a sign-in that the phone interrupted.
+  useEffect(() => {
+    if (resumeSignIn && !mode && Platform.OS !== "web") {
+      useAuth.setState({ resumeSignIn: false });
+      const id = setTimeout(() => router.push("/sign-in"), 50);
+      return () => clearTimeout(id);
+    }
+  }, [resumeSignIn, mode, router]);
 
   if (mode) return <Redirect href="/(tabs)" />;
 

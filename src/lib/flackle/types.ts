@@ -130,6 +130,30 @@ export interface Frame {
 
 export type ConnectionState = "idle" | "connecting" | "open" | "reconnecting" | "offline" | "signed-out";
 
+/** A live connection to Flackle: either Flackle's own page socket, or a direct one. */
+export interface Transport {
+  readonly kind: string;
+  state: ConnectionState;
+  /** Last few frame types, newest last (for Diagnostics). */
+  readonly recent: { dir: "in" | "out"; type: string; at: number }[];
+  lastClose?: { code: number; reason: string; at: number };
+  start(): void;
+  stop(): void;
+  send(frame: Frame): void;
+  reconnectNow(): void;
+}
+
+/** A GIF from Flackle's GIF search (or the demo). */
+export interface Gif {
+  id: string;
+  /** Full GIF, sent in the message. */
+  url: string;
+  /** Small version for the picker grid. */
+  preview: string;
+  width?: number;
+  height?: number;
+}
+
 export interface MessagePage {
   messages: Message[];
   hasMore: boolean;
@@ -149,6 +173,8 @@ export interface Backend {
   typing(scope: Scope, on: boolean): void;
   react(scope: Scope, messageId: Id, emoji: string, on: boolean): Promise<void>;
   upload(scope: Scope, file: LocalFile, onProgress: (p: number) => void): Promise<Uploaded>;
+  /** Trending GIFs for an empty query, otherwise a search. */
+  gifs(query: string): Promise<Gif[]>;
   connect(onFrame: (f: Frame) => void, onState: (s: ConnectionState) => void): void;
   disconnect(): void;
 }

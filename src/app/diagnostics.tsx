@@ -40,6 +40,7 @@ export default function Diagnostics() {
     learned,
     notifications: { permission: notify.permission, push: notify.push },
     connection,
+    transport: gw?.kind ?? null,
     signedInAs: me ? `${me.displayName} (@${me.username})` : null,
     wsUrl: session?.wsUrl.replace(/([?&](token|auth|key)=)[^&]+/gi, "$1…"),
     lastClose: gw?.lastClose ?? null,
@@ -69,6 +70,7 @@ export default function Diagnostics() {
     <ScrollView style={{ flex: 1, backgroundColor: t.c.bg }} contentContainerStyle={{ padding: t.s(14), gap: t.s(12), paddingBottom: t.s(40), maxWidth: 760, width: "100%", alignSelf: "center" }}>
       <Block title="Connection">
         <Line color={connection === "open" ? t.c.success : t.c.warning}>{connection}</Line>
+        <Line color={t.c.textMuted}>via: {gw?.kind ?? "-"}</Line>
         <Line>{report.wsUrl}</Line>
         {report.lastClose ? <Line color={t.c.textMuted}>last close: {report.lastClose.code} {report.lastClose.reason}</Line> : null}
         <Line color={t.c.textMuted}>me: {report.signedInAs ?? "unknown (no 'me' endpoint answered)"}</Line>
@@ -92,6 +94,7 @@ export default function Diagnostics() {
         <Line color={learned.reactions === "default guess" ? t.c.textFaint : t.c.text}>reactions: {learned.reactions}</Line>
         <Line color={learned.uploads === "default guess" ? t.c.textFaint : t.c.text}>uploads: {learned.uploads}</Line>
         <Line color={learned.voice === "not seen yet" ? t.c.textFaint : t.c.text}>voice: {learned.voice}</Line>
+        <Line color={learned.gifs === "default guess" ? t.c.textFaint : t.c.text}>gifs: {learned.gifs}</Line>
         {learned.sockets.length ? <Line color={t.c.textMuted}>other sockets: {learned.sockets.join(", ")}</Line> : null}
       </Block>
       <Block title="Notifications">

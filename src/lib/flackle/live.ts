@@ -3,7 +3,8 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 import { beforeQuery, firstPageQuery, frames, HISTORY_PAGE_SIZE, paths } from "./endpoints";
-import { Gateway } from "./gateway";
+import { LiveTransport } from "./pageSocket";
+import { liveGifs } from "./gifs";
 import { fillPath, reactionProtocol, uploadProtocol } from "./learned";
 import { compareIds, listFrom, toChannel, toConversation, toMessage, toServer, toUploaded, toUser } from "./normalize";
 import { HttpError, Rest } from "./rest";
@@ -14,6 +15,7 @@ import {
   type Channel,
   type ConnectionState,
   type Frame,
+  type Gif,
   type Id,
   type LocalFile,
   type MessagePage,
@@ -30,7 +32,7 @@ const scopeFields = (scope: Scope) =>
 export class LiveBackend implements Backend {
   readonly kind = "live" as const;
   readonly rest: Rest;
-  gateway: Gateway | null = null;
+  gateway: LiveTransport | null = null;
   private meCache: User | null = null;
 
   constructor(private session: Session) {
@@ -139,9 +141,13 @@ export class LiveBackend implements Backend {
     throw lastErr ?? new Error("Upload failed");
   }
 
+  gifs(query: string): Promise<Gif[]> {
+    return liveGifs(this.rest, query);
+  }
+
   connect(onFrame: (f: Frame) => void, onState: (s: ConnectionState) => void) {
     this.gateway?.stop();
-    this.gateway = new Gateway(this.session, onFrame, onState);
+    this.gateway = new LiveTransport(this.session, onFrame, onState);
     this.gateway.start();
   }
 
