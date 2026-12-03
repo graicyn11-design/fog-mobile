@@ -7,6 +7,9 @@ import type { Attachment, Message } from "../lib/flackle/types";
 import { useSettings } from "../lib/settings";
 import type { Theme } from "../lib/theme/useTheme";
 import { dayLabel, timeOf } from "../lib/util/format";
+import { isGifUrl, gifFromUrl } from "../lib/savedGifs";
+import { GifStar } from "./GifStar";
+import { useImageViewer } from "./ImageViewer";
 import { MessageText } from "./MessageText";
 import { Avatar, Icon } from "./ui";
 
@@ -14,6 +17,8 @@ export interface RowFlags {
   groupStart: boolean; // show avatar + name
   dayBreak: boolean; // show a date line above
   mentionsMe: boolean;
+  /** Briefly lit up after jumping to it from a reply. */
+  highlight?: boolean;
 }
 
 function Progress({ value, t }: { value: number; t: Theme }) {
@@ -64,24 +69,34 @@ function Reactions({ m, t, onToggle, onAdd }: { m: Message; t: Theme; onToggle: 
 /** An image or GIF linked in the message text, shown inline at its own shape. */
 function InlineMedia({ url, t, maxWidth }: { url: string; t: Theme; maxWidth: number }) {
   const [ratio, setRatio] = useState(4 / 3);
+  const [size, setSize] = useState<{ w?: number; h?: number }>({});
   const w = Math.min(maxWidth, 300);
+  const open = useImageViewer((s) => s.open);
   return (
-    <Pressable onPress={() => !url.startsWith("data:") && Linking.openURL(url).catch(() => {})} style={{ marginTop: t.s(4) }}>
+    <Pressable onPress={() => open(url, ratio)} accessibilityRole="imagebutton" accessibilityHint="Opens full screen" style={{ marginTop: t.s(4) }}>
       <Image
         source={{ uri: url }}
         autoplay
-        onLoad={(e) => e.source.width && e.source.height && setRatio(e.source.width / e.source.height)}
+        onLoad={(e) => {
+          if (!e.source.width || !e.source.height) return;
+          setRatio(e.source.width / e.source.height);
+          setSize({ w: e.source.width, h: e.source.height });
+        }}
         style={{ width: w, height: Math.min(w / ratio, w * 1.4), borderRadius: t.s(10), backgroundColor: t.c.surfaceAlt }}
         contentFit="cover"
         transition={120}
         accessibilityLabel="GIF"
       />
+      {isGifUrl(url) && !url.startsWith("data:") ? (
+        <GifStar gif={gifFromUrl(url, size.w, size.h)} size={30} style={{ position: "absolute", top: 6, left: w - 36 }} />
+      ) : null}
     </Pressable>
   );
 }
 
 function AttachmentView({ a, t, maxWidth, blur }: { a: Attachment; t: Theme; maxWidth: number; blur: boolean }) {
   const [revealed, setRevealed] = useState(!blur);
+  const openViewer = useImageViewer((s) => s.open);
   const isImage = (a.contentType ?? "").startsWith("image") || /\.(png|jpe?g|gif|webp|avif|heic)(\?|$)/i.test(a.url);
   const uploading = a.progress !== undefined && a.progress < 1;
   if (!isImage) {
@@ -101,7 +116,12 @@ function AttachmentView({ a, t, maxWidth, blur }: { a: Attachment; t: Theme; max
   const ratio = a.width && a.height ? a.width / a.height : 4 / 3;
   const w = Math.min(maxWidth, a.width ?? maxWidth);
   return (
-    <Pressable onPress={() => (revealed ? Linking.openURL(a.url).catch(() => {}) : setRevealed(true))} style={{ marginTop: t.s(4) }}>
+    <Pressable
+      onPress={() => (revealed ? !uploading && openViewer(a.url, a.width && a.height ? ratio : undefined) : setRevealed(true))}
+      accessibilityRole="imagebutton"
+      accessibilityHint="Opens full screen"
+      style={{ marginTop: t.s(4) }}
+    >
       <Image
         source={{ uri: a.url }}
         style={{ width: w, height: Math.min(w / ratio, maxWidth * 1.25), borderRadius: t.s(10), backgroundColor: t.c.surfaceAlt }}
@@ -115,8 +135,43 @@ function AttachmentView({ a, t, maxWidth, blur }: { a: Attachment; t: Theme; max
   );
 }
 
+/** "↱ (avatar) Name  what they said" above a reply, Discord-style. Tap to jump to it. */
+function ReplyHeader({ m, t, gutter, onJump }: { m: Message; t: Theme; gutter: number; onJump?: (id: string) => void }) {
+  const r = m.replyTo!;
+  const text = r.content?.trim() ? r.content.replace(/\s+/g, " ") : r.hasAttachments ? "Tap to see attachment" : r.authorName ? "Tap to see the message" : "Original message";
+  return (
+    <Pressable
+      onPress={() => onJump?.(r.messageId)}
+      hitSlop={{ top: 6, bottom: 4 }}
+      accessibilityRole="button"
+      accessibilityLabel={`Replying to ${r.authorName ?? "a message"}: ${text}. Tap to jump to it.`}
+      style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: t.s(6), marginBottom: t.s(3), opacity: pressed ? 0.6 : 1 })}
+    >
+      {/* The little elbow from the reply to the avatar below it. */}
+      <View style={{ width: gutter, height: t.s(14), alignItems: "flex-end", justifyContent: "flex-end" }}>
+        <View
+          style={{
+            width: Math.max(t.s(18), gutter / 2), height: t.s(9), marginRight: t.s(4), borderTopWidth: 2, borderLeftWidth: 2,
+            borderTopLeftRadius: t.s(6), borderColor: t.c.border, marginBottom: -t.s(2),
+          }}
+        />
+      </View>
+      {r.authorName ? <Avatar name={r.authorName} url={r.authorAvatarUrl} size={16} /> : <Icon name="return-up-forward" size={14} color={t.c.textFaint} />}
+      {r.authorName ? (
+        <Text style={{ color: t.c.textMuted, fontSize: t.f(12.5), fontWeight: "700", flexShrink: 0, maxWidth: "45%" }} numberOfLines={1}>
+          {r.authorName}
+        </Text>
+      ) : null}
+      <Text style={{ color: t.c.textFaint, fontSize: t.f(12.5), flexShrink: 1, fontStyle: r.content?.trim() ? "normal" : "italic" }} numberOfLines={1}>
+        {text}
+      </Text>
+      {r.hasAttachments && r.content?.trim() ? <Icon name="image-outline" size={13} color={t.c.textFaint} /> : null}
+    </Pressable>
+  );
+}
+
 export const MessageRow = memo(function MessageRow({
-  m, flags, t, myName, onLongPress, onPressFailed, onToggleReaction, onAddReaction,
+  m, flags, t, myName, onLongPress, onPressFailed, onToggleReaction, onAddReaction, onJumpTo,
 }: {
   m: Message;
   flags: RowFlags;
@@ -126,6 +181,7 @@ export const MessageRow = memo(function MessageRow({
   onPressFailed: (m: Message) => void;
   onToggleReaction: (m: Message, emoji: string) => void;
   onAddReaction: (m: Message) => void;
+  onJumpTo?: (messageId: string) => void;
 }) {
   const clock24 = useSettings((s) => s.clock24);
   const showAvatars = useSettings((s) => s.showAvatars);
@@ -155,26 +211,14 @@ export const MessageRow = memo(function MessageRow({
           paddingHorizontal: padX,
           paddingTop: head ? t.s(compact ? 6 : 10) : t.s(compact ? 1 : 2),
           paddingBottom: t.s(compact ? 1 : 2),
-          backgroundColor: pressed ? t.c.surfaceAlt : flags.mentionsMe ? t.c.mention : "transparent",
+          backgroundColor: flags.highlight ? t.c.accent + "30" : pressed ? t.c.surfaceAlt : flags.mentionsMe ? t.c.mention : "transparent",
           borderLeftWidth: flags.mentionsMe ? 3 : 0,
           borderLeftColor: t.c.warning,
           opacity: m.pending ? 0.55 : 1,
         })}
         accessibilityHint="Long-press for options"
       >
-        {m.replyTo ? (
-          <View style={{ flexDirection: "row", alignItems: "center", gap: t.s(6), marginLeft: gutter, marginBottom: t.s(3) }}>
-            <Icon name="return-up-forward" size={14} color={t.c.textFaint} />
-            <Text style={{ color: t.c.textMuted, fontSize: t.f(12.5), fontWeight: "600" }} numberOfLines={1}>
-              {m.replyTo.authorName ?? "Reply"}
-            </Text>
-            {m.replyTo.content ? (
-              <Text style={{ color: t.c.textFaint, fontSize: t.f(12.5), flexShrink: 1 }} numberOfLines={1}>
-                {m.replyTo.content}
-              </Text>
-            ) : null}
-          </View>
-        ) : null}
+        {m.replyTo ? <ReplyHeader m={m} t={t} gutter={gutter} onJump={onJumpTo} /> : null}
         <View style={{ flexDirection: "row" }}>
           {showAvatars ? (
             <View style={{ width: gutter }}>{flags.groupStart || m.replyTo ? <Avatar name={m.author.displayName} url={m.author.avatarUrl} size={avatarSize} /> : null}</View>

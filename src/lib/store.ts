@@ -470,7 +470,12 @@ export const useChat = create<Store>()((set, get) => {
         id: pendingId(nonce), nonce, scope: key, author: me, content, createdAt: Date.now(), pending: true,
         attachments: (files ?? []).map((f) => ({ url: f.uri, name: f.name, contentType: f.mimeType, width: f.width, height: f.height, progress: 0 })),
         localFiles: files?.length ? files : undefined,
-        replyTo: replyTo ? { messageId: replyTo.id, authorName: replyTo.author.displayName, content: replyTo.content } : undefined,
+        replyTo: replyTo
+          ? {
+              messageId: replyTo.id, authorId: replyTo.author.id, authorName: replyTo.author.displayName, authorAvatarUrl: replyTo.author.avatarUrl,
+              content: replyTo.content, hasAttachments: replyTo.attachments.length > 0,
+            }
+          : undefined,
       };
       patchChat(key, (c) => ({ messages: upsert(c.messages, msg) }));
       deliver(scope, msg);

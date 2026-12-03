@@ -1,12 +1,12 @@
 // Voice call state. The call itself runs in Flackle's own voice engine (see VoiceHost and
 // voiceBridge.ts); this store holds what the native UI shows and the commands it sends.
 
+import { PermissionsAndroid, Platform } from "react-native";
 import { create } from "zustand";
 
 import { ORIGIN } from "./flackle/endpoints";
-import { fillPath, voicePageTemplate } from "./flackle/learned";
 import { toUser } from "./flackle/normalize";
-import type { Channel, Frame, Server } from "./flackle/types";
+import type { Channel, Conversation, Frame, Server } from "./flackle/types";
 import { tapFrames, useChat } from "./store";
 import { voiceCall } from "./voiceBridge";
 
@@ -25,14 +25,27 @@ const REASONS: Record<string, string> = {
   "not-signed-in": "Flackle's voice page isn't signed in. Sign out and sign in again.",
   "channel-not-found": "Couldn't find this channel on Flackle's page. Open the page and tap it yourself.",
   "no-voice-started": "Flackle's page didn't start a call. Open the page and join from there.",
+  "join-refused": "Flackle didn't let you join. You may not have permission to join this channel.",
+  "engine-not-found": "Couldn't reach Flackle's call engine. Open the page and start the call from there.",
   "rtc-timeout": "The call didn't connect. Check your connection and try again.",
   "rtc-failed": "The call connection failed. Try again.",
   mic: "Flackle can't use the microphone. Turn it on in your phone's Settings.",
 };
 
+export interface IncomingCall {
+  conversationId: string;
+  name: string;
+  avatarUrl?: string;
+  expiresAt: number;
+}
+
 interface VoiceStore {
   status: VoiceStatus;
   demo: boolean;
+  /** "guild" = a server voice channel, "dm" = a call in a DM or group DM. */
+  kind: "guild" | "dm";
+  /** For DM calls: ring the others when starting. */
+  ring: boolean;
   serverId?: string;
   serverName?: string;
   channelId?: string;
@@ -49,8 +62,16 @@ interface VoiceStore {
   channelStates: Record<string, Record<string, VoiceParticipant>>;
   /** Next script for the voice web view to run. */
   command: { seq: number; js: string } | null;
+  /** Someone is calling you in a DM. */
+  incoming: IncomingCall | null;
+  /** Changes with every new call, so each call gets a fresh copy of Flackle's page. */
+  session: number;
 
   join(server: Server | undefined, channel: Channel): void;
+  /** Starts (ring = true) or joins a call in a DM or group DM. */
+  callDm(conv: Pick<Conversation, "id" | "name">, ring?: boolean): void;
+  answer(): void;
+  decline(): void;
   leave(): void;
   toggleMute(): void;
   toggleDeafen(): void;
@@ -84,6 +105,40 @@ const voiceUser = (x: any): VoiceParticipant | null => {
 export const useVoice = create<VoiceStore>()((set, get) => {
   let seq = 0;
   const run = (js: string) => set({ command: { seq: ++seq, js } });
+
+  const joinArgs = () => {
+    const s = get();
+    return {
+      kind: s.kind, serverId: s.serverId, serverName: s.serverName, channelId: s.channelId, channelName: s.channelName,
+      conversationId: s.kind === "dm" ? s.channelId : undefined, ring: s.ring, muted: s.muted, deafened: s.deafened,
+    };
+  };
+
+  /** Android asks for the microphone before Flackle's page can use it. */
+  const micAllowed = async () => {
+    if (Platform.OS !== "android") return true;
+    try {
+      const r = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO);
+      return r === PermissionsAndroid.RESULTS.GRANTED;
+    } catch {
+      return true;
+    }
+  };
+
+  const start = (fields: Partial<VoiceStore>) => {
+    const s = get();
+    if (s.status !== "idle") get().leave();
+    const demo = useChat.getState().backend?.kind === "demo";
+    set({
+      status: "joining", demo, muted: false, deafened: false, error: undefined, startedAt: undefined, showPage: false, selfLevel: 0, remoteLevel: 0,
+      ring: false, serverId: undefined, serverName: undefined, session: s.session + 1, ...fields,
+    });
+    if (!demo)
+      void micAllowed().then((ok) => {
+        if (!ok && get().status === "joining") set({ status: "failed", error: REASONS.mic });
+      });
+    return demo;
+  };
 
   const demoJoin = (channelId: string) => {
     const me = useChat.getState().me;
@@ -120,7 +175,11 @@ export const useVoice = create<VoiceStore>()((set, get) => {
   return {
     status: "idle",
     demo: false,
-    pageUrl: ORIGIN + "/",
+    kind: "guild",
+    ring: false,
+    pageUrl: ORIGIN + "/app",
+    incoming: null,
+    session: 0,
     muted: false,
     deafened: false,
     selfLevel: 0,
@@ -131,17 +190,36 @@ export const useVoice = create<VoiceStore>()((set, get) => {
 
     join(server, channel) {
       const s = get();
-      if (s.status !== "idle" && s.channelId === channel.id) return;
-      if (s.status !== "idle") get().leave();
-      const demo = useChat.getState().backend?.kind === "demo";
-      const tpl = voicePageTemplate();
-      const pageUrl = tpl ? ORIGIN + fillPath(tpl, [channel.serverId, channel.id]) : ORIGIN + "/";
-      set({
-        status: "joining", demo, serverId: channel.serverId, serverName: server?.name, channelId: channel.id, channelName: channel.name,
-        pageUrl, muted: false, deafened: false, error: undefined, startedAt: undefined, showPage: false, selfLevel: 0, remoteLevel: 0,
+      if (s.status !== "idle" && s.channelId === channel.id && s.status !== "failed") return;
+      // Opening Flackle's web app on the server loads its channels (and your permissions there).
+      const demo = start({
+        kind: "guild", serverId: channel.serverId, serverName: server?.name, channelId: channel.id, channelName: channel.name,
+        pageUrl: `${ORIGIN}/app/channels/${channel.serverId}`,
       });
       if (demo) demoJoin(channel.id);
       // Live: VoiceHost mounts the page and sends join once it has loaded.
+    },
+
+    callDm(conv, ring = true) {
+      const s = get();
+      if (s.status !== "idle" && s.channelId === conv.id && s.status !== "failed") return;
+      const demo = start({ kind: "dm", ring, channelId: conv.id, channelName: conv.name, pageUrl: `${ORIGIN}/app/conversations/${conv.id}` });
+      if (demo) demoJoin(conv.id);
+    },
+
+    answer() {
+      const inc = get().incoming;
+      if (!inc) return;
+      set({ incoming: null });
+      get().callDm({ id: inc.conversationId, name: inc.name }, false);
+    },
+
+    decline() {
+      const inc = get().incoming;
+      if (!inc) return;
+      set({ incoming: null });
+      const b: any = useChat.getState().backend;
+      if (b?.kind === "live") b.rest.call(`/api/conversations/${inc.conversationId}/voice/decline`, { method: "POST" }).catch(() => {});
     },
 
     leave() {
@@ -188,7 +266,7 @@ export const useVoice = create<VoiceStore>()((set, get) => {
       const s = get();
       if (!s.channelId) return;
       set({ status: "joining", error: undefined });
-      if (!s.demo) run(voiceCall("join", { serverId: s.serverId, serverName: s.serverName, channelId: s.channelId, channelName: s.channelName }));
+      if (!s.demo) run(voiceCall("join", { ...joinArgs(), ring: false }));
     },
 
     onBridge(type, data) {
@@ -196,16 +274,28 @@ export const useVoice = create<VoiceStore>()((set, get) => {
       if (s.status === "idle") return;
       switch (type) {
         case "ready":
-          // Fresh page: (re)send join with what we know.
-          if (s.status === "joining") run(voiceCall("join", { serverId: s.serverId, serverName: s.serverName, channelId: s.channelId, channelName: s.channelName }));
-          if (s.muted) run(voiceCall("setMute", true));
-          if (s.deafened) run(voiceCall("setDeafen", true));
+          // Fresh page (also after the system reloaded it): (re)join with what we know. Only the
+          // first join of a new DM call rings.
+          if (s.status === "joining" || s.status === "connected") {
+            run(voiceCall("join", { ...joinArgs(), ring: s.ring && s.status === "joining" && !s.startedAt }));
+            if (s.ring) set({ ring: false });
+          }
           return;
         case "state":
           if (data.state === "connected") set({ status: "connected", error: undefined, startedAt: s.startedAt ?? Date.now(), showPage: false });
           else if (data.state === "left") set({ status: "idle", startedAt: undefined, showPage: false });
           else if (data.state === "disconnected" && s.status === "connected") set({ status: "failed", error: "The call dropped. Try again." });
           return;
+        case "local":
+          set({ muted: !!data.muted, deafened: !!data.deafened });
+          return;
+        case "participants": {
+          if (!data?.key || !Array.isArray(data.list)) return;
+          const map: Record<string, VoiceParticipant> = {};
+          for (const p of data.list) if (p?.id) map[String(p.id)] = { id: String(p.id), name: String(p.name ?? "Someone"), avatarUrl: p.avatarUrl, muted: !!p.muted, deafened: !!p.deafened, speaking: !!p.speaking };
+          set((st) => ({ channelStates: { ...st.channelStates, [String(data.key)]: map } }));
+          return;
+        }
         case "error":
           if (s.status === "connected" && data.reason !== "rtc-failed") return;
           set({ status: "failed", error: REASONS[data.reason] ?? "Couldn't join the call." });
@@ -258,9 +348,31 @@ export const useVoice = create<VoiceStore>()((set, get) => {
   };
 });
 
-// Voice state frames also arrive on the app's own Flackle socket.
+// Voice state frames also arrive on the app's own Flackle socket, and so do incoming DM calls.
 tapFrames.add((f) => {
-  if (/voice|participant|speaking|call/i.test(f.type)) useVoice.getState().ingestFrame(f);
+  const p: any = f.payload ?? {};
+  if (f.type === "call_ring") {
+    const me = useChat.getState().me;
+    const from = p.initiator ?? {};
+    const cid = p.conversation_id != null ? String(p.conversation_id) : null;
+    const v = useVoice.getState();
+    if (!cid || (me && String(from.id) === me.id) || (v.status !== "idle" && v.channelId === cid)) return;
+    const conv = useChat.getState().conversations.find((c) => c.id === cid);
+    const name = conv && conv.members.length > 2 ? conv.name : String(from.display_name ?? from.username ?? conv?.name ?? "Someone");
+    const ms = Number(p.expires_in_ms) || 45_000;
+    useVoice.setState({ incoming: { conversationId: cid, name, avatarUrl: from.avatar_url ?? conv?.avatarUrl, expiresAt: Date.now() + ms } });
+    setTimeout(() => {
+      const cur = useVoice.getState().incoming;
+      if (cur && cur.conversationId === cid && Date.now() >= cur.expiresAt - 50) useVoice.setState({ incoming: null });
+    }, ms);
+    return;
+  }
+  if (f.type === "call_ring_cancel") {
+    const cid = p.conversation_id != null ? String(p.conversation_id) : null;
+    if (useVoice.getState().incoming?.conversationId === cid) useVoice.setState({ incoming: null });
+    return;
+  }
+  if (/voice|participant|speaking/i.test(f.type)) useVoice.getState().ingestFrame(f);
 });
 
 /** People in the call you're in, with you first and speaking from measured audio. */

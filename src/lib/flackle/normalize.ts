@@ -2,7 +2,7 @@
 // Fog Client's plugins (which were checked against the live app); the rest are tolerant guesses
 // that accept the common spellings. If a screen shows blank names or dates, this is the file to fix.
 
-import type { Attachment, Channel, ChannelKind, Conversation, Message, Reaction, ScopeKey, Server, Uploaded, User } from "./types";
+import type { Attachment, Channel, ChannelKind, Conversation, Message, Reaction, ReplyRef, ScopeKey, Server, Uploaded, User } from "./types";
 
 type J = Record<string, any>;
 
@@ -154,6 +154,25 @@ function editedTime(m: J): number | undefined {
   return flagged ? (toTime(m.updated_at) ?? Date.now()) : undefined;
 }
 
+/**
+ * CONFIRMED (flackle.com/app): reply_to is { id, content, sender_id, sender_username,
+ * sender_display_name, sender_avatar_url, has_attachments, media_only }. A nested sender object
+ * is also understood.
+ */
+function toReplyRef(id: string, r: J | null): ReplyRef {
+  if (!r) return { messageId: id };
+  const nested = r.sender ?? r.author ?? r.user;
+  const u = nested ? toUser(nested) : null;
+  return {
+    messageId: id,
+    authorId: first(str(r.sender_id), u?.id),
+    authorName: first(str(r.sender_display_name), str(r.sender_username), u?.displayName),
+    authorAvatarUrl: first(str(r.sender_avatar_url), u?.avatarUrl),
+    content: str(r.content),
+    hasAttachments: !!(r.has_attachments || r.media_only || (Array.isArray(r.attachments) && r.attachments.length)),
+  };
+}
+
 /** confirmed: id, content, sender{display_name, username}, is_deleted, channel_id / conversation_id. */
 export function toMessage(m: J, scope: ScopeKey): Message {
   const id = String(m.id);
@@ -168,13 +187,7 @@ export function toMessage(m: J, scope: ScopeKey): Message {
     editedAt: editedTime(m),
     attachments: toAttachments(m),
     reactions: toReactions(m.reactions ?? m.reaction_counts),
-    replyTo: replyId
-      ? {
-          messageId: replyId,
-          authorName: reply && typeof reply === "object" ? toUser(reply.sender ?? reply.author).displayName : undefined,
-          content: reply && typeof reply === "object" ? str(reply.content) : undefined,
-        }
-      : undefined,
+    replyTo: replyId ? toReplyRef(replyId, reply && typeof reply === "object" ? reply : null) : undefined,
   };
 }
 

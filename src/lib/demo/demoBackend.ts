@@ -117,6 +117,15 @@ function seed(key: string): Message[] {
     all[all.length - 1].reactions = [{ emoji: "💧", count: 2, me: false }];
   }
   if (key === "d:4001") all[all.length - 1].reactions = [{ emoji: "❤️", count: 1, me: true }];
+  // Replies, so the "replying to" line shows up (and jumping to the original can be tried).
+  const replyTo = (i: number, j: number) => {
+    const o = all[j];
+    all[i].replyTo = { messageId: o.id, authorId: o.author.id, authorName: o.author.displayName, authorAvatarUrl: o.author.avatarUrl, content: o.content };
+  };
+  if (key === "c:2001:3001") {
+    replyTo(all.length - 1, all.length - 3); // "drink water…" → Pip's 7am meeting
+    replyTo(all.length - 6, all.length - 7); // the weather widget → "what were you building"
+  }
   store.set(key, all);
   return all;
 }
@@ -185,6 +194,17 @@ export class DemoBackend implements Backend {
     }
   }
 
+  private saved: Gif[] = [];
+
+  async savedGifs(): Promise<Gif[]> {
+    return [...this.saved];
+  }
+
+  async saveGif(gif: Gif, on: boolean) {
+    this.saved = this.saved.filter((g) => g.url !== gif.url);
+    if (on) this.saved.unshift({ ...gif, id: gif.url });
+  }
+
   async gifs(query: string): Promise<Gif[]> {
     await new Promise((r) => setTimeout(r, 200));
     const q = query.trim().toLowerCase();
@@ -206,10 +226,12 @@ export class DemoBackend implements Backend {
     });
   }
 
-  send(scope: Scope, content: string, nonce: string, _replyTo?: Id, attachments?: Uploaded[]) {
+  send(scope: Scope, content: string, nonce: string, replyTo?: Id, attachments?: Uploaded[]) {
     const key = scopeKey(scope);
+    const orig = replyTo ? seed(key).find((x) => x.id === replyTo) : undefined;
     const msg: Message = {
       id: newId(), scope: key, author: me, content, createdAt: Date.now(),
+      replyTo: orig ? { messageId: orig.id, authorId: orig.author.id, authorName: orig.author.displayName, authorAvatarUrl: orig.author.avatarUrl, content: orig.content } : undefined,
       attachments: (attachments ?? []).map((a) => ({ url: a.url ?? "", name: a.name, contentType: a.contentType, width: a.width, height: a.height })),
     };
     seed(key).push(msg);

@@ -79,8 +79,12 @@ export interface Reaction {
 
 export interface ReplyRef {
   messageId: Id;
+  authorId?: Id;
   authorName?: string;
+  authorAvatarUrl?: string;
   content?: string;
+  /** The replied-to message has attachments (and maybe no text). */
+  hasAttachments?: boolean;
 }
 
 export interface Message {
@@ -152,6 +156,8 @@ export interface Gif {
   preview: string;
   width?: number;
   height?: number;
+  /** For saved GIFs: the folder it's saved in (null = Favorites). */
+  folderId?: string | null;
 }
 
 export interface MessagePage {
@@ -175,6 +181,9 @@ export interface Backend {
   upload(scope: Scope, file: LocalFile, onProgress: (p: number) => void): Promise<Uploaded>;
   /** Trending GIFs for an empty query, otherwise a search. */
   gifs(query: string): Promise<Gif[]>;
+  /** Your saved (starred) GIFs, newest first. */
+  savedGifs(): Promise<Gif[]>;
+  saveGif(gif: Gif, on: boolean): Promise<void>;
   connect(onFrame: (f: Frame) => void, onState: (s: ConnectionState) => void): void;
   disconnect(): void;
 }

@@ -6,7 +6,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { InAppBanner, NotificationRouter } from "../components/Banner";
 import { SocketHost } from "../components/SocketHost";
-import { VoiceHost } from "../components/Voice";
+import { ImageViewer } from "../components/ImageViewer";
+import { IncomingCallCard, VoiceHost } from "../components/Voice";
 import { useAuth } from "../lib/auth";
 import "../lib/backgroundCheck"; // defines the background task at startup, as required
 import { useSettings } from "../lib/settings";
@@ -82,6 +83,8 @@ export default function RootLayout() {
       <SocketHost />
       <VoiceHost />
       <InAppBanner />
+      <IncomingCallCard />
+      <ImageViewer />
       {Platform.OS !== "web" ? <NotificationRouter /> : null}
       <Toast />
     </ThemeProvider>

@@ -8,6 +8,7 @@ import { ActivityIndicator, Alert, FlatList, Platform, Pressable, Text, View, ty
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { scopeKey, type Message, type Scope } from "../lib/flackle/types";
+import { useSavedGifs } from "../lib/savedGifs";
 import { useSettings } from "../lib/settings";
 import { useChat } from "../lib/store";
 import { useTheme } from "../lib/theme/useTheme";
@@ -45,8 +46,14 @@ export function ChatView({ scope, title, startLabel, atScreenBottom = true }: { 
 
   const [mode, setMode] = useState<ComposerMode>(null);
   const [menuFor, setMenuFor] = useState<Message | null>(null);
+  const [flashId, setFlashId] = useState<string | null>(null);
+  const list = useRef<FlatList<{ m: Message; flags: RowFlags }>>(null);
   const root = useRef<HostInstance>(null);
   const keyboard = useKeyboardInset(root);
+
+  useEffect(() => {
+    useSavedGifs.getState().load();
+  }, []);
 
   useEffect(() => {
     openChat(scope);
@@ -66,11 +73,56 @@ export function ChatView({ scope, title, startLabel, atScreenBottom = true }: { 
       const prev = messages[i - 1];
       const dayBreak = !prev || !isSameDay(prev.createdAt, m.createdAt);
       const groupStart = dayBreak || !prev || prev.author.id !== m.author.id || m.createdAt - prev.createdAt > GROUP_GAP || !!m.replyTo;
-      const mentionsMe = !!myName && m.author.username !== myName && new RegExp(`@${myName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(m.content);
-      out.push({ m, flags: { groupStart, dayBreak, mentionsMe } });
+      const fromMe = !!me && (m.author.id === me.id || (!!myName && m.author.username === myName));
+      const mentionsMe =
+        !fromMe &&
+        ((!!myName && new RegExp(`@${myName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(m.content)) || (!!me && m.replyTo?.authorId === me.id));
+      out.push({ m, flags: { groupStart, dayBreak, mentionsMe, highlight: m.id === flashId } });
     }
     return out;
-  }, [messages, myName]);
+  }, [messages, myName, me, flashId]);
+
+  // Tapping a reply's preview scrolls to the original message, loading older messages until it's
+  // found, and lights it up for a moment.
+  const jumping = useRef(false);
+  const jumpTo = useCallback(
+    async (id: string) => {
+      if (jumping.current) return;
+      jumping.current = true;
+      try {
+        const indexOf = () => {
+          const msgs = useChat.getState().chats[key]?.messages ?? [];
+          const i = msgs.findIndex((x) => x.id === id);
+          return i < 0 ? -1 : msgs.length - 1 - i; // rows are newest first
+        };
+        let idx = indexOf();
+        for (let page = 0; idx < 0 && page < 20; page++) {
+          const c = useChat.getState().chats[key];
+          if (!c) break;
+          if (c.loading) {
+            await new Promise((r) => setTimeout(r, 250));
+            page--;
+            continue;
+          }
+          if (!c.hasMore) break;
+          if (page === 0) toast("Finding the message…");
+          await loadOlder(key);
+          idx = indexOf();
+        }
+        if (idx < 0) {
+          toast("Couldn't find that message. It may have been deleted.");
+          return;
+        }
+        setFlashId(id);
+        setTimeout(() => setFlashId((cur) => (cur === id ? null : cur)), 1800);
+        // Let the list render the newly loaded rows first.
+        setTimeout(() => list.current?.scrollToIndex({ index: idx, viewPosition: 0.5, animated: true }), 80);
+      } finally {
+        jumping.current = false;
+      }
+    },
+    [key, loadOlder]
+  );
 
   const isMine = (m: Message) => !!me && (m.author.id === me.id || m.author.username === me.username);
 
@@ -144,8 +196,14 @@ export function ChatView({ scope, title, startLabel, atScreenBottom = true }: { 
         </EmptyState>
       ) : (
         <FlatList
+          ref={list}
           inverted
           data={rows}
+          onScrollToIndexFailed={(info) => {
+            // The row isn't measured yet: get close, then try again.
+            list.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: false });
+            setTimeout(() => list.current?.scrollToIndex({ index: info.index, viewPosition: 0.5, animated: true }), 120);
+          }}
           keyExtractor={(r) => r.m.id}
           renderItem={({ item }) => (
             <MessageRow
@@ -157,6 +215,7 @@ export function ChatView({ scope, title, startLabel, atScreenBottom = true }: { 
               onPressFailed={onPressFailed}
               onToggleReaction={onToggleReaction}
               onAddReaction={onAddReaction}
+              onJumpTo={jumpTo}
             />
           )}
           onEndReached={() => loadOlder(key)}

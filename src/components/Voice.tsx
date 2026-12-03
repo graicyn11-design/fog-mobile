@@ -26,6 +26,7 @@ export function VoiceHost() {
   const status = useVoice((s) => s.status);
   const demo = useVoice((s) => s.demo);
   const pageUrl = useVoice((s) => s.pageUrl);
+  const session = useVoice((s) => s.session);
   const showPage = useVoice((s) => s.showPage);
   const setShowPage = useVoice((s) => s.setShowPage);
   const command = useVoice((s) => s.command);
@@ -76,7 +77,7 @@ export function VoiceHost() {
         onMessage={onMessage}
         onRenderProcessGone={recover}
         onContentProcessDidTerminate={recover}
-        key={crashes}
+        key={`${session}-${crashes}`}
         sharedCookiesEnabled
         thirdPartyCookiesEnabled
         domStorageEnabled
@@ -112,6 +113,7 @@ export function VoiceBar() {
   const channelName = useVoice((s) => s.channelName);
   const serverId = useVoice((s) => s.serverId);
   const channelId = useVoice((s) => s.channelId);
+  const kind = useVoice((s) => s.kind);
   const muted = useVoice((s) => s.muted);
   const startedAt = useVoice((s) => s.startedAt);
   const toggleMute = useVoice((s) => s.toggleMute);
@@ -122,7 +124,7 @@ export function VoiceBar() {
   const label = status === "connected" ? elapsed : status === "failed" ? "Couldn't connect" : status === "leaving" ? "Leaving…" : "Connecting…";
   return (
     <Pressable
-      onPress={() => serverId && channelId && router.push({ pathname: "/voice/[serverId]/[channelId]", params: { serverId, channelId } })}
+      onPress={() => channelId && router.push({ pathname: "/voice/[serverId]/[channelId]", params: { serverId: kind === "dm" ? "dm" : serverId ?? "", channelId } })}
       accessibilityLabel={`Voice call in ${channelName}. Open call`}
       style={{ flexDirection: "row", alignItems: "center", gap: t.s(10), paddingHorizontal: t.s(14), paddingVertical: t.s(8), backgroundColor: t.c.surfaceAlt, borderBottomWidth: 1, borderBottomColor: t.c.border }}
     >
@@ -185,4 +187,56 @@ export function CallButton({ icon, label, onPress, active, danger }: { icon: Ico
 
 export function useMe() {
   return useChat((s) => s.me);
+}
+
+/**
+ * Someone is calling you in a DM: a card at the top of every screen with Decline and Answer.
+ * It goes away on its own when the caller hangs up or the ring times out.
+ */
+export function IncomingCallCard() {
+  const t = useTheme();
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const incoming = useVoice((s) => s.incoming);
+  const answer = useVoice((s) => s.answer);
+  const decline = useVoice((s) => s.decline);
+  if (!incoming) return null;
+  const take = () => {
+    const id = incoming.conversationId;
+    answer();
+    router.push({ pathname: "/voice/[serverId]/[channelId]", params: { serverId: "dm", channelId: id } });
+  };
+  return (
+    <View
+      style={{
+        position: "absolute", left: t.s(10), right: t.s(10), top: insets.top + t.s(8), zIndex: 60,
+        flexDirection: "row", alignItems: "center", gap: t.s(12), padding: t.s(12), borderRadius: t.s(18),
+        backgroundColor: t.c.surface, borderWidth: 1, borderColor: t.c.border,
+        shadowColor: "#000", shadowOpacity: 0.35, shadowRadius: 16, shadowOffset: { width: 0, height: 6 }, elevation: 12,
+      }}
+      accessibilityLiveRegion="assertive"
+    >
+      <Avatar name={incoming.name} url={incoming.avatarUrl} size={44} />
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text style={{ color: t.c.text, fontSize: t.f(15.5), fontWeight: "800" }} numberOfLines={1}>
+          {incoming.name}
+        </Text>
+        <Text style={{ color: t.c.success, fontSize: t.f(12.5), fontWeight: "600" }}>Incoming call…</Text>
+      </View>
+      <Pressable
+        onPress={decline}
+        accessibilityLabel={`Decline call from ${incoming.name}`}
+        style={({ pressed }) => ({ width: t.s(46), height: t.s(46), borderRadius: t.s(23), backgroundColor: t.c.danger, alignItems: "center", justifyContent: "center", opacity: pressed ? 0.8 : 1 })}
+      >
+        <Icon name="call" size={22} color="#fff" style={{ transform: [{ rotate: "135deg" }] }} />
+      </Pressable>
+      <Pressable
+        onPress={take}
+        accessibilityLabel={`Answer call from ${incoming.name}`}
+        style={({ pressed }) => ({ width: t.s(46), height: t.s(46), borderRadius: t.s(23), backgroundColor: t.c.success, alignItems: "center", justifyContent: "center", opacity: pressed ? 0.8 : 1 })}
+      >
+        <Icon name="call" size={22} color="#fff" />
+      </Pressable>
+    </View>
+  );
 }

@@ -14,11 +14,13 @@ Every push to `main` builds both apps on GitHub and, if the Android build opens 
 - **Chat:**
   - servers, channels, DMs and group DMs, with live messages
   - replies, edits, deletes, typing indicators, unread badges, and copying text or IDs
+  - replies show who and what they answer. Tap that line to jump to the original message.
   - live messages use Flackle's own socket, opened the same way flackle.com/app opens it (a one-time ticket from your session). If that can't connect within 25 seconds, the app falls back to Flackle's web app running out of sight. **You → Diagnostics** shows which one is in use.
-- **GIFs:** the smiley button in the message box opens Emoji and GIFs tabs with GIF search. GIF links in messages play inline.
+- **GIFs:** the smiley button in the message box opens Emoji and GIFs tabs with GIF search. GIF links in messages play inline. Tap the ☆ on any GIF to save it; your saved GIFs are under **Saved** in the picker and are the same list as on flackle.com.
+- **Photos and GIFs full screen:** tap one to open it. Pinch or double-tap to zoom, drag to look around, swipe down to close.
 - **Photos and files:** send from your library, the camera or Files, with a preview first and upload progress.
 - **Reactions:** quick reactions on long press, a full emoji picker, and tap a reaction to add or remove yours.
-- **Voice channels:** see who's in each one and join with one tap. Mute, deafen and leave controls, speaking rings, and an in-call bar on every screen.
+- **Voice channels and calls:** see who's in each voice channel and join with one tap. Call anyone from a DM with the phone button, and answer or decline incoming calls. Mute, deafen and leave controls, speaking rings, and an in-call bar on every screen.
 - **Notifications:**
   - banners while the app is open
   - system notifications in the background
@@ -59,7 +61,7 @@ The app records only field names and kinds, never message text, and then uses Fl
 
 ## How voice works
 
-Flackle's own voice engine runs in an invisible web view signed in with your session. The controls you see are native:
+Flackle's own voice engine runs in an invisible copy of flackle.com/app, signed in with your session. The app starts and ends calls through the web app's own voice controls. The controls you see are native:
 
 - **Mute and deafen** switch the real microphone and speaker audio on or off.
 - **"Connected"** comes from the call connection itself.

@@ -1,10 +1,12 @@
-// Runs inside Flackle's own page (in an invisible web view) so Flackle's real voice engine does
-// the call, while the app shows native controls. Robust parts don't depend on Flackle's markup:
-//   - mute/deafen work on the actual audio tracks (getUserMedia / RTCPeerConnection hooks),
-//   - "connected" comes from the peer connection's own state,
-//   - voice activity comes from measuring the audio.
-// Only finding and clicking the channel uses the page's layout (by its name, with fallbacks),
-// and the person can always open the page and tap it themselves.
+// Runs inside Flackle's own web app (flackle.com/app, in an invisible web view) so Flackle's real
+// voice engine does the call, while the app shows native controls.
+//
+// The engine is driven through the web app's own voice store (the same one its buttons use),
+// found through the page's module loader by its export name, useVoiceStore:
+//   join(scope, { ring }) with scope { kind: "guild", serverId, channelId } or { kind: "dm", conversationId }
+//   leave(), toggleMute(), toggleDeafen(); state.connection.status says "connecting" / "connected" / "failed".
+// If that store can't be found (Flackle changed its code), the older fallback clicks the channel
+// on the page instead. Audio levels come from measuring the real audio tracks either way.
 
 export const VOICE_BRIDGE = `
 (function () {
@@ -12,11 +14,18 @@ export const VOICE_BRIDGE = `
   var post = function (type, data) {
     try { window.ReactNativeWebView.postMessage(JSON.stringify({ appVoice: 1, type: type, data: data || {} })); } catch (e) {}
   };
-  var pcs = [], localStreams = [], remoteStreams = [], muted = false, deafened = false, state = "idle", busy = false;
-  var setState = function (s, extra) { state = s; post("state", Object.assign({ state: s }, extra || {})); };
+  var pcs = [], localStreams = [], remoteStreams = [], muted = false, deafened = false, state = "idle", busy = false, wantLeave = false;
+  var target = null;
+  var setState = function (s, extra) { if (state === s) return; state = s; post("state", Object.assign({ state: s }, extra || {})); };
   var live = function (p) { var x = p.connectionState || p.iceConnectionState; return x === "connected" || x === "completed"; };
+  var wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+  var until = async function (fn, ms) {
+    var end = Date.now() + ms;
+    while (Date.now() < end) { var v; try { v = fn(); } catch (e) {} if (v) return v; await wait(300); }
+    return null;
+  };
 
-  // ---- audio levels ----
+  // ---- audio levels (from the real tracks) ----
   var ctx = null, levels = { self: 0, remote: 0 };
   var watchLevel = function (stream, kind) {
     try {
@@ -39,24 +48,12 @@ export const VOICE_BRIDGE = `
     levels.self *= 0.5; levels.remote *= 0.5;
   }, 300);
 
-  // ---- mute / deafen on the real tracks ----
-  var applyMute = function () {
-    var on = !(muted || deafened);
-    localStreams.forEach(function (s) { s.getAudioTracks().forEach(function (t) { t.enabled = on; }); });
-    pcs.forEach(function (pc) { try { pc.getSenders().forEach(function (sn) { if (sn.track && sn.track.kind === "audio") sn.track.enabled = on; }); } catch (e) {} });
-  };
-  var applyDeafen = function () {
-    document.querySelectorAll("audio,video").forEach(function (el) { el.muted = deafened; });
-    remoteStreams.forEach(function (s) { s.getAudioTracks().forEach(function (t) { t.enabled = !deafened; }); });
-  };
-  setInterval(applyDeafen, 1000);
-
-  // ---- hooks (installed before Flackle's scripts run) ----
+  // ---- hooks installed before Flackle's scripts run ----
   var md = navigator.mediaDevices;
   if (md && md.getUserMedia) {
     var gum = md.getUserMedia.bind(md);
     md.getUserMedia = function (c) {
-      return gum(c).then(function (s) { localStreams.push(s); applyMute(); watchLevel(s, "self"); return s; },
+      return gum(c).then(function (s) { localStreams.push(s); watchLevel(s, "self"); return s; },
         function (err) { post("error", { reason: "mic", message: String((err && err.name) || err) }); throw err; });
     };
   }
@@ -69,116 +66,179 @@ export const VOICE_BRIDGE = `
         pc.addEventListener("track", function (e) {
           var s = (e.streams && e.streams[0]) || new MediaStream([e.track]);
           if (remoteStreams.indexOf(s) < 0) { remoteStreams.push(s); watchLevel(s, "remote"); }
-          applyDeafen();
         });
-        var check = function () {
-          var x = pc.connectionState || pc.iceConnectionState;
-          if (x === "connected" || x === "completed") { applyMute(); if (state !== "connected") setState("connected"); }
-          else if (x === "failed") post("error", { reason: "rtc-failed" });
-          else if ((x === "closed" || x === "disconnected") && state === "connected" && !pcs.some(live)) setState("disconnected");
-        };
-        pc.addEventListener("connectionstatechange", check);
-        pc.addEventListener("iceconnectionstatechange", check);
         return pc;
       }
     });
   }
-  // Voice-related frames on Flackle's own socket carry who is in the call.
+  // Voice frames on the page's own socket (one message can hold several lines).
   var NativeWS = window.WebSocket;
   window.WebSocket = new Proxy(NativeWS, {
     construct: function (t, a, nt) {
       var ws = Reflect.construct(t, a, nt);
       try {
         if (/flackle\\.com/.test(String(a[0]))) ws.addEventListener("message", function (ev) {
-          if (typeof ev.data !== "string" || ev.data.length > 20000 || ev.data[0] !== "{") return;
-          try { var f = JSON.parse(ev.data); if (f && /voice|participant|speaking|call/i.test(f.type)) post("frame", f); } catch (e) {}
+          if (typeof ev.data !== "string" || ev.data.length > 50000) return;
+          ev.data.split("\\n").forEach(function (line) {
+            if (!line || line[0] !== "{" || !/voice|participant|speaking|call/.test(line.slice(0, 60))) return;
+            try { var f = JSON.parse(line); if (f && /voice|participant|speaking|call/i.test(f.type)) post("frame", f); } catch (e) {}
+          });
         });
       } catch (e) {}
       return ws;
     }
   });
 
-  // ---- finding things on the page ----
+  // ---- Flackle's own stores, found by export name ----
+  var req = null, mods = {};
+  var getReq = function () {
+    if (req) return req;
+    try { (self.webpackChunk_N_E = self.webpackChunk_N_E || []).push([[Symbol("appVoice")], {}, function (r) { req = r; }]); } catch (e) {}
+    return req;
+  };
+  var findExport = function (name) {
+    if (mods[name]) return mods[name];
+    var r = getReq();
+    if (!r || !r.m) return null;
+    var needle = name + ":()=>";
+    for (var id in r.m) {
+      try {
+        var src = Function.prototype.toString.call(r.m[id]);
+        if (src.indexOf(needle) < 0 && src.indexOf(name + ":function") < 0) continue;
+        var ex = r(id);
+        if (ex && ex[name]) { mods[name] = ex[name]; return ex[name]; }
+      } catch (e) {}
+    }
+    return null;
+  };
+  var voiceStore = function () { return findExport("useVoiceStore"); };
+  var signedIn = function () { var a = findExport("useAuthStore"); try { return a && a.getState().user; } catch (e) { return null; } };
+
+  var targetKey = function () { return target && (target.kind === "dm" ? target.conversationId : target.channelId); };
+  var lastSent = "";
+  var sendParticipants = function (s) {
+    var id = targetKey();
+    if (!id || !s || !s.statesByScope) return;
+    var key = null;
+    for (var k in s.statesByScope) { if (k.split(":").indexOf(String(id)) >= 0 || k === String(id)) { key = k; break; } }
+    var people = [];
+    var m = key ? s.statesByScope[key] || {} : {};
+    var speaking = s.speakingByUser || {};
+    for (var uid in m) {
+      var p = m[uid] || {};
+      people.push({ id: String(p.userId || uid), name: p.displayName || p.username || "Someone", avatarUrl: p.avatarUrl || undefined,
+        muted: !!(p.selfMute || p.serverMute), deafened: !!(p.selfDeafen || p.serverDeafen), speaking: !!speaking[uid] });
+    }
+    var json = JSON.stringify(people);
+    if (json === lastSent) return;
+    lastSent = json;
+    post("participants", { key: String(id), list: people });
+  };
+
+  var subscribed = false;
+  var watchStore = function (vs) {
+    if (subscribed) return;
+    subscribed = true;
+    var prevStatus = null;
+    var timer = null;
+    vs.subscribe(function (s) {
+      var c = s.connection;
+      var st = c ? c.status || "connecting" : null;
+      if (st !== prevStatus) {
+        if (st === "connected") setState("connected");
+        else if (st === "failed") post("error", { reason: "rtc-failed" });
+        else if (!c && prevStatus) setState(wantLeave ? "left" : "disconnected");
+        prevStatus = st;
+      }
+      var ls = s.localState || {};
+      if (!!ls.selfMute !== muted || !!ls.selfDeafen !== deafened) {
+        muted = !!ls.selfMute; deafened = !!ls.selfDeafen;
+        post("local", { muted: muted, deafened: deafened });
+      }
+      if (!timer) timer = setTimeout(function () { timer = null; sendParticipants(vs.getState()); }, 250);
+    });
+  };
+
+  // ---- older fallback: click the channel on the page ----
   var norm = function (s) { return String(s || "").replace(/\\s+/g, " ").trim().toLowerCase(); };
   var visible = function (el) { var r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
-  var clickable = function (el) {
-    return el.closest('a,button,[role="button"],[role="link"],[role="treeitem"],[class*="SidebarItem_item"],[data-channel-id],[tabindex]') || el;
-  };
-  var byText = function (text) {
-    text = norm(text);
-    var all = document.querySelectorAll('a,button,[role],span,p,div');
+  var findChannelEl = function (name, id) {
+    var a = id && (document.querySelector('a[href$="/' + id + '"]') || document.querySelector('[data-channel-id="' + id + '"]'));
+    if (a) return a;
+    var all = document.querySelectorAll("a,button,[role],span,p,div");
     for (var i = 0; i < all.length; i++) {
       var el = all[i];
       if (el.children.length > 4 || !visible(el)) continue;
-      var tx = norm(el.textContent);
-      if (tx === text || tx.replace(/^[^a-z0-9]+/, "") === text) return clickable(el);
+      if (norm(el.textContent) === norm(name)) return el.closest('a,button,[role="button"],[tabindex]') || el;
     }
     return null;
   };
-  var findServer = function (name, id) {
-    var a = id && document.querySelector('a[href*="' + id + '"]');
-    if (a) return a;
-    var c = document.querySelectorAll('[aria-label],[title],img[alt]');
-    for (var i = 0; i < c.length; i++) {
-      var l = norm(c[i].getAttribute("aria-label") || c[i].getAttribute("title") || c[i].getAttribute("alt"));
-      if (l && l === norm(name)) return clickable(c[i]);
-    }
-    return null;
-  };
-  var findChannel = function (name, id) {
-    return (id && (document.querySelector('a[href$="/' + id + '"]') || document.querySelector('a[href*="/' + id + '/"]') || document.querySelector('[data-channel-id="' + id + '"]'))) || byText(name);
-  };
-  var findButton = function (re) {
-    var els = document.querySelectorAll('button,[role="button"]');
-    for (var i = 0; i < els.length; i++) {
-      var l = norm(els[i].getAttribute("aria-label") || els[i].getAttribute("title") || els[i].textContent);
-      if (re.test(l) && visible(els[i])) return els[i];
-    }
-    return null;
-  };
-  var wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
-  var until = async function (fn, ms) {
-    var end = Date.now() + ms;
-    while (Date.now() < end) { var v = fn(); if (v) return v; await wait(300); }
-    return null;
+  var domJoin = async function (t) {
+    var ch = await until(function () { return findChannelEl(t.channelName, t.channelId); }, 10000);
+    if (!ch) return post("error", { reason: "channel-not-found" });
+    ch.click();
+    var ok = await until(function () { return state === "connected" || pcs.some(live); }, 25000);
+    if (ok) setState("connected"); else post("error", { reason: pcs.length ? "rtc-timeout" : "no-voice-started" });
   };
 
   window.__appVoice = {
     join: async function (t) {
-      if (busy || state === "connected") return;
-      busy = true;
+      if (busy) return;
+      busy = true; wantLeave = false; target = t; lastSent = "";
       setState("joining");
       try {
-        var ready = await until(function () { return document.querySelector('[data-self-card-trigger], .bg-ui-rail, [class*="SidebarItem_item"]'); }, 25000);
-        if (!ready) return post("error", { reason: "not-signed-in" });
-        if (!pcs.some(live)) {
-          var ch = findChannel(t.channelName, t.channelId);
-          if (!ch) {
-            var sv = findServer(t.serverName, t.serverId);
-            if (sv) { sv.click(); await wait(1200); }
-            ch = await until(function () { return findChannel(t.channelName, t.channelId); }, 8000);
-          }
-          if (!ch) return post("error", { reason: "channel-not-found" });
-          ch.click();
-          await wait(1000);
-          if (!pcs.length) { var jb = findButton(/^(join( voice| call| channel)?|connect)$/); if (jb) jb.click(); }
+        var who = await until(signedIn, 25000);
+        var vs = await until(voiceStore, who ? 8000 : 1);
+        if (!vs) {
+          if (!who && !document.querySelector('[data-self-card-trigger], .bg-ui-rail')) return post("error", { reason: "not-signed-in" });
+          if (t.kind === "dm") return post("error", { reason: "engine-not-found" });
+          return await domJoin(t);
         }
-        var ok = await until(function () { return state === "connected"; }, 25000);
-        if (!ok) post("error", { reason: pcs.length ? "rtc-timeout" : "no-voice-started" });
+        watchStore(vs);
+        var scope = t.kind === "dm" ? { kind: "dm", conversationId: String(t.conversationId) } : { kind: "guild", serverId: String(t.serverId), channelId: String(t.channelId) };
+        // The web app checks channel permissions it loads in the background, so a join right after
+        // the page opens can be ignored; try a few times.
+        for (var i = 0; i < 6 && !vs.getState().connection && !wantLeave; i++) {
+          try { await vs.getState().join(scope, { ring: !!t.ring }); } catch (e) {}
+          if (vs.getState().connection) break;
+          await wait(1200 + i * 800);
+        }
+        if (wantLeave) return;
+        if (!vs.getState().connection) return post("error", { reason: "join-refused" });
+        if (muted !== !!t.muted) { try { vs.getState().toggleMute(); } catch (e) {} }
+        if (deafened !== !!t.deafened) { try { vs.getState().toggleDeafen(); } catch (e) {} }
+        sendParticipants(vs.getState());
+        var ok = await until(function () { var c = vs.getState().connection; return !c || c.status === "connected" || c.status === "failed"; }, 30000);
+        var c = vs.getState().connection;
+        if (c && c.status === "connected") setState("connected");
+        else if (!ok) post("error", { reason: "rtc-timeout" });
       } finally {
         busy = false;
       }
     },
     leave: async function () {
-      var b = findButton(/disconnect|^leave( voice| call| channel)?$|hang ?up|end call/);
-      if (b) b.click();
-      await wait(800);
-      pcs.forEach(function (pc) { try { pc.close(); } catch (e) {} });
-      localStreams.forEach(function (s) { s.getTracks().forEach(function (tr) { tr.stop(); }); });
+      wantLeave = true;
+      var vs = voiceStore();
+      if (vs && vs.getState().connection) { try { await vs.getState().leave(); } catch (e) {} }
+      else {
+        pcs.forEach(function (pc) { try { pc.close(); } catch (e) {} });
+        localStreams.forEach(function (s) { s.getTracks().forEach(function (tr) { tr.stop(); }); });
+      }
+      await wait(400);
       setState("left");
     },
-    setMute: function (v) { muted = !!v; applyMute(); },
-    setDeafen: function (v) { deafened = !!v; applyMute(); applyDeafen(); }
+    setMute: function (v) {
+      var vs = voiceStore();
+      if (vs && vs.getState().connection) { if (!!vs.getState().localState.selfMute !== !!v) vs.getState().toggleMute(); return; }
+      muted = !!v;
+      localStreams.forEach(function (s) { s.getAudioTracks().forEach(function (t) { t.enabled = !muted; }); });
+    },
+    setDeafen: function (v) {
+      var vs = voiceStore();
+      if (vs && vs.getState().connection) { if (!!vs.getState().localState.selfDeafen !== !!v) vs.getState().toggleDeafen(); return; }
+      deafened = !!v;
+      document.querySelectorAll("audio,video").forEach(function (el) { el.muted = deafened; });
+    }
   };
   post("ready");
 })();

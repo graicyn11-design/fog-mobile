@@ -12,27 +12,36 @@ export default function VoiceScreen() {
   const t = useTheme();
   const insets = useSafeAreaInsets();
   const { serverId, channelId } = useLocalSearchParams<{ serverId: string; channelId: string }>();
-  const channel = useChat((s) => s.channels[serverId]?.find((c) => c.id === channelId));
-  const server = useChat((s) => s.servers.find((x) => x.id === serverId));
+  // serverId "dm" means a call in a DM or group DM; channelId is then the conversation id.
+  const isDm = serverId === "dm";
+  const channel = useChat((s) => (isDm ? undefined : s.channels[serverId]?.find((c) => c.id === channelId)));
+  const server = useChat((s) => (isDm ? undefined : s.servers.find((x) => x.id === serverId)));
+  const conv = useChat((s) => (isDm ? s.conversations.find((c) => c.id === channelId) : undefined));
   const me = useChat((s) => s.me);
   const v = useVoice();
   const here = v.channelId === channelId && v.status !== "idle";
   const others = Object.values(v.channelStates[channelId] ?? {});
   const people = here ? callParticipants(v, me?.id, me?.displayName) : others;
-  const name = channel?.name ?? v.channelName ?? "Voice";
+  const name = (isDm ? conv?.name : channel?.name) ?? v.channelName ?? (isDm ? "Call" : "Voice");
+  const alone = here && v.status === "connected" && isDm && people.length <= 1;
+  const join = () => {
+    if (isDm) v.callDm({ id: channelId, name });
+    else if (channel) v.join(server, channel);
+  };
 
   // Tiles fill the width: 2 per row on a phone, more on wider screens.
   const perRow = t.width >= 900 ? 5 : t.width >= 600 ? 4 : t.width >= 380 ? 3 : 2;
   const tile = Math.floor((Math.min(t.width, 900) - t.s(32)) / perRow);
 
   const status =
+    alone ? "Calling…" :
     v.status === "connected" && here ? "Connected" : v.status === "joining" && here ? "Connecting…" : v.status === "failed" && here ? "Couldn't connect" : v.status === "leaving" && here ? "Leaving…" : null;
 
   return (
     <View style={{ flex: 1, backgroundColor: t.c.bg }}>
       <Stack.Screen options={{ title: name }} />
       <View style={{ alignItems: "center", paddingTop: t.s(18), gap: t.s(4) }}>
-        <Text style={{ color: t.c.textFaint, fontSize: t.f(13) }}>{server?.name ?? v.serverName ?? ""}</Text>
+        <Text style={{ color: t.c.textFaint, fontSize: t.f(13) }}>{isDm ? (conv && conv.members.length > 2 ? "Group call" : "Call") : server?.name ?? v.serverName ?? ""}</Text>
         {status ? (
           <Text style={{ color: v.status === "connected" ? t.c.success : v.status === "failed" ? t.c.danger : t.c.warning, fontSize: t.f(14), fontWeight: "700" }}>{status}</Text>
         ) : null}
@@ -45,7 +54,11 @@ export default function VoiceScreen() {
           ))}
         </ScrollView>
       ) : (
-        <EmptyState icon="mic-outline" title={here ? "Waiting for Flackle…" : "No one's here yet"} body={here ? undefined : "Join to start talking."} />
+        <EmptyState
+          icon={isDm ? "call-outline" : "mic-outline"}
+          title={here ? "Waiting for Flackle…" : isDm ? "No call right now" : "No one's here yet"}
+          body={here ? undefined : isDm ? `Start a call to ring ${name}.` : "Join to start talking."}
+        />
       )}
 
       {here && v.status === "failed" && v.error ? (
@@ -68,10 +81,10 @@ export default function VoiceScreen() {
           </>
         ) : (
           <Button
-            title={v.status !== "idle" ? `Switch to ${name}` : "Join voice"}
-            icon="mic"
-            onPress={() => channel && v.join(server, channel)}
-            disabled={!channel}
+            title={v.status !== "idle" ? `Switch to ${name}` : isDm ? (others.length ? "Join call" : "Start call") : "Join voice"}
+            icon={isDm ? "call" : "mic"}
+            onPress={join}
+            disabled={!isDm && !channel}
             style={{ minWidth: t.s(220) }}
           />
         )}

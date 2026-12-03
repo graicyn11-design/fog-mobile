@@ -162,6 +162,34 @@ export class LiveBackend implements Backend {
     return liveGifs(this.rest, query);
   }
 
+  // CONFIRMED from flackle.com/app: GET /api/gifs → { saved: [...] }; POST /api/gifs/save with
+  // the GIF and folder_id; POST /api/gifs/unsave with { folder_id, url }.
+  async savedGifs(): Promise<Gif[]> {
+    const json: any = await this.rest.request(paths.gifConfig, { cache: "no-store" } as RequestInit);
+    const list: any[] = Array.isArray(json?.saved) ? json.saved : [];
+    return list
+      .filter((g) => typeof g?.url === "string")
+      .map((g) => ({
+        id: g.url,
+        url: g.url,
+        preview: g.previewUrl ?? g.preview_url ?? g.url,
+        width: typeof g.width === "number" ? g.width : undefined,
+        height: typeof g.height === "number" ? g.height : undefined,
+        folderId: g.folder_id ?? null,
+      }));
+  }
+
+  async saveGif(gif: Gif, on: boolean) {
+    if (on) {
+      await this.rest.call("/api/gifs/save", {
+        method: "POST",
+        body: JSON.stringify({ url: gif.url, width: gif.width, height: gif.height, previewUrl: gif.preview || gif.url, folder_id: gif.folderId ?? null }),
+      });
+    } else {
+      await this.rest.call("/api/gifs/unsave", { method: "POST", body: JSON.stringify({ folder_id: gif.folderId ?? null, url: gif.url }) });
+    }
+  }
+
   connect(onFrame: (f: Frame) => void, onState: (s: ConnectionState) => void) {
     this.gateway?.stop();
     this.gateway = new LiveTransport(this.rest, () => this.serverIds, onFrame, onState);
