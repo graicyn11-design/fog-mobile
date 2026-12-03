@@ -44,6 +44,7 @@ export default function Diagnostics() {
     signedInAs: me ? `${me.displayName} (@${me.username})` : null,
     wsUrl: session?.wsUrl.replace(/([?&](token|auth|key)=)[^&]+/gi, "$1…"),
     lastClose: gw?.lastClose ?? null,
+    lastError: gw?.lastError ?? null,
     authHeaderNames: Object.keys(session?.headers ?? {}),
     readableCookie: !!session?.cookie,
     storageTokenKeys: Object.keys(session?.storageTokens ?? {}),
@@ -73,6 +74,7 @@ export default function Diagnostics() {
         <Line color={t.c.textMuted}>via: {gw?.kind ?? "-"}</Line>
         <Line>{report.wsUrl}</Line>
         {report.lastClose ? <Line color={t.c.textMuted}>last close: {report.lastClose.code} {report.lastClose.reason}</Line> : null}
+        {report.lastError ? <Line color={t.c.textMuted}>last error: {report.lastError}</Line> : null}
         <Line color={t.c.textMuted}>me: {report.signedInAs ?? "unknown (no 'me' endpoint answered)"}</Line>
       </Block>
       <Block title="Session captured at sign-in">

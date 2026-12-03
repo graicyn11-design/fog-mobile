@@ -6,7 +6,16 @@
 
 export const ORIGIN = "https://flackle.com";
 export const SIGN_IN_URL = "https://flackle.com/";
+/** Flackle's web app itself (the site's home page is a landing page). CONFIRMED */
+export const APP_URL = "https://flackle.com/app";
 export const WS_URL = "wss://ws.flackle.com/ws"; // CONFIRMED
+/** Returns { url, ticket }. The socket is opened at url?ticket=…&sendq=1&tab=<uuid>. CONFIRMED */
+export const WS_TICKET_PATH = "/api/ws/url";
+/** POST with the refresh cookie for a new access cookie. CONFIRMED */
+export const REFRESH_PATH = "/api/auth/refresh";
+/** Heartbeat Flackle's web app uses: ping every 45 s, give up after 20 s without a pong. CONFIRMED */
+export const HEARTBEAT_MS = 45_000;
+export const HEARTBEAT_TIMEOUT_MS = 20_000;
 
 export const HISTORY_PAGE_SIZE = 50;
 
@@ -14,11 +23,30 @@ export const HISTORY_PAGE_SIZE = 50;
 export const paths = {
   channelMessages: (serverId: string, channelId: string) => `/api/servers/${serverId}/channels/${channelId}/messages`,
   dmMessages: (conversationId: string) => `/api/conversations/${conversationId}/messages`,
+  // CONFIRMED from flackle.com/app: PUT adds your reaction, DELETE removes it.
+  channelReaction: (serverId: string, channelId: string, messageId: string, emoji: string) =>
+    `/api/servers/${serverId}/channels/${channelId}/messages/${messageId}/reactions/${encodeURIComponent(emoji)}/@me`,
+  dmReaction: (conversationId: string, messageId: string, emoji: string) =>
+    `/api/conversations/${conversationId}/messages/${messageId}/reactions/${encodeURIComponent(emoji)}`,
+  // CONFIRMED: multipart "file" → { attachments: [{ url, file_name, file_size, content_type, width, height, expires_at }] }
+  channelAttachments: "/api/servers/:id/channels/:id/attachments",
+  dmAttachments: "/api/conversations/:id/attachments",
+  // CONFIRMED: { klipy: { app_key, customer_id }, folders, saved }
+  gifConfig: "/api/gifs",
+};
+
+/** CONFIRMED: Flackle's GIF picker searches KLIPY directly with the key from /api/gifs. */
+export const klipyUrl = (appKey: string, customerId: string, q: string, page = 1) => {
+  const kind = q ? "search" : "trending";
+  let u = `https://api.klipy.com/api/v1/${encodeURIComponent(appKey)}/gifs/${kind}?page=${page}&per_page=24&customer_id=${encodeURIComponent(customerId)}&content_filter=medium&format_filter=gif,webp`;
+  if (q) u += `&q=${encodeURIComponent(q)}`;
+  return u;
 };
 
 // GUESS, tried in order. ":id" is replaced with the server id.
 export const candidates = {
-  me: ["/api/users/me", "/api/users/@me", "/api/me", "/api/auth/me", "/api/user", "/api/session"],
+  // The first entry of each is CONFIRMED from flackle.com/app; the rest are older guesses.
+  me: ["/api/auth/me", "/api/users/@me", "/api/me", "/api/user", "/api/session"],
   servers: ["/api/servers", "/api/users/me/servers", "/api/users/@me/servers", "/api/me/servers", "/api/guilds"],
   channels: ["/api/servers/:id/channels", "/api/servers/:id"],
   conversations: ["/api/conversations", "/api/users/me/conversations", "/api/dms", "/api/users/@me/conversations"],
@@ -30,23 +58,27 @@ export const beforeQuery = (before: string, limit = HISTORY_PAGE_SIZE) =>
   `?before=${encodeURIComponent(before)}&before_id=${encodeURIComponent(before)}&limit=${limit}`;
 export const firstPageQuery = (limit = HISTORY_PAGE_SIZE) => `?limit=${limit}`;
 
-// WebSocket frames, all CONFIRMED from Fog Client.
+// WebSocket frames, all CONFIRMED from flackle.com/app. A socket message can hold several
+// frames separated by newlines.
 export const frames = {
   // sent
-  sendDm: "send_message", // { conversation_id, content, nonce }
-  sendChannel: "send_channel_message", // { channel_id, content, nonce }
-  editDm: "edit_message", // { message_id, conversation_id, content }
-  editChannel: "edit_channel_message", // { message_id, channel_id, content }
-  deleteDm: "delete_message", // { message_id, conversation_id }
-  deleteChannel: "delete_channel_message", // { message_id, channel_id }
-  typingStart: "typing_start",
+  sendDm: "send_message", // { conversation_id, content, nonce, attachments?, reply_to_message_id? }
+  sendChannel: "send_channel_message", // { server_id, channel_id, content, nonce, attachments?, reply_to_message_id? }
+  editDm: "edit_message", // { conversation_id, message_id, content, nonce }
+  editChannel: "edit_channel_message", // { server_id, channel_id, message_id, content, nonce }
+  deleteDm: "delete_message", // { conversation_id, message_id, nonce }
+  deleteChannel: "delete_channel_message", // { server_id, channel_id, message_id, nonce }
+  typingStart: "typing_start", // { conversation_id }
   typingStop: "typing_stop",
-  channelTypingStart: "channel_typing_start",
+  channelTypingStart: "channel_typing_start", // { server_id, channel_id }
   channelTypingStop: "channel_typing_stop",
+  subscribeServers: "subscribe_servers", // { server_ids } — needed to receive server channel messages
+  ping: "ping", // { idle } → "pong"
+  hello: "hello", // first frame from the server
   // received
   newDm: "new_message", // payload is the message
   newChannel: "channel_message", // { message, channel_id }
-  ack: "message_ack", // { nonce, message_id }
+  ack: "message_ack", // { nonce, status: "sent" | "edit_ok" | "delete_ok" | "slowmode" | "timeout" | …, message_id, error? }
   editedDm: "message_edited", // { message_id, content, conversation_id }
   editedChannel: "channel_message_edited",
   deletedDm: "message_deleted", // { message_id, conversation_id }

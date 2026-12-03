@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { Platform, View } from "react-native";
 import WebView, { type WebViewMessageEvent } from "react-native-webview";
 
-import { ORIGIN } from "../lib/flackle/endpoints";
+import { APP_URL } from "../lib/flackle/endpoints";
 import { SOCKET_BRIDGE, useSocketHost } from "../lib/flackle/pageSocket";
 
 const ONLY_FLACKLE = `if (/(^|\\.)flackle\\.com$/.test(location.hostname)) {${SOCKET_BRIDGE}}; true;`;
@@ -43,7 +43,7 @@ export function SocketHost() {
       <WebView
         key={`${reloadKey}-${crashes}`}
         {...({ ref: web } as object)}
-        source={{ uri: ORIGIN + "/" }}
+        source={{ uri: APP_URL }}
         injectedJavaScriptBeforeContentLoaded={ONLY_FLACKLE}
         injectedJavaScriptBeforeContentLoadedForMainFrameOnly
         onMessage={onMessage}

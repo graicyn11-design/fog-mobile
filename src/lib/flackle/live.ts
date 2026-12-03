@@ -5,7 +5,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { beforeQuery, firstPageQuery, frames, HISTORY_PAGE_SIZE, paths } from "./endpoints";
 import { LiveTransport } from "./pageSocket";
 import { liveGifs } from "./gifs";
-import { fillPath, reactionProtocol, uploadProtocol } from "./learned";
+import { fillPath, uploadProtocol } from "./learned";
 import { compareIds, listFrom, toChannel, toConversation, toMessage, toServer, toUploaded, toUser } from "./normalize";
 import { HttpError, Rest } from "./rest";
 import type { Session } from "./session";
@@ -34,6 +34,8 @@ export class LiveBackend implements Backend {
   readonly rest: Rest;
   gateway: LiveTransport | null = null;
   private meCache: User | null = null;
+  /** Servers to subscribe to on the socket, so their channel messages arrive. */
+  private serverIds: string[] = [];
 
   constructor(private session: Session) {
     this.rest = new Rest(session);
@@ -51,7 +53,13 @@ export class LiveBackend implements Backend {
 
   async listServers() {
     const { json } = await this.rest.discover("servers");
-    return listFrom(json, "servers", "guilds").map(toServer);
+    const servers = listFrom(json, "servers", "guilds").map(toServer);
+    const ids = servers.map((s) => s.id);
+    if (ids.join() !== this.serverIds.join()) {
+      this.serverIds = ids;
+      this.gateway?.subscribe();
+    }
+    return servers;
   }
 
   async listChannels(serverId: Id): Promise<Channel[]> {
@@ -84,24 +92,34 @@ export class LiveBackend implements Backend {
   }
 
   send(scope: Scope, content: string, nonce: string, replyTo?: Id, attachments?: Uploaded[]) {
-    const extra: Record<string, unknown> = replyTo ? { reply_to_id: replyTo } : {};
+    // CONFIRMED payload shape from flackle.com/app.
+    const extra: Record<string, unknown> = replyTo ? { reply_to_message_id: replyTo } : {};
     if (attachments?.length) {
-      const p = uploadProtocol();
-      const objects = attachments.map((a) => a.raw ?? { id: a.id, url: a.url, filename: a.name, content_type: a.contentType, width: a.width, height: a.height });
-      const ids = attachments.map((a) => a.id).filter(Boolean);
-      if (p.learned) extra[p.sendKey] = p.sendAs === "ids" ? ids : objects;
-      else Object.assign(extra, { attachments: objects, attachment_ids: ids }); // unlearned: send both common forms
+      extra.attachments = attachments.map((a) => {
+        const r: any = a.raw ?? {};
+        return {
+          url: r.url ?? a.url,
+          file_name: r.file_name ?? r.filename ?? a.name,
+          file_size: r.file_size ?? r.size,
+          content_type: r.content_type ?? a.contentType,
+          width: r.width ?? a.width,
+          height: r.height ?? a.height,
+          expires_at: r.expires_at,
+        };
+      });
     }
     const type = scope.kind === "dm" ? frames.sendDm : frames.sendChannel;
     this.gateway?.send({ type, payload: { ...scopeFields(scope), content, nonce, ...extra } });
   }
 
   edit(scope: Scope, messageId: Id, content: string) {
-    this.gateway?.send({ type: scope.kind === "dm" ? frames.editDm : frames.editChannel, payload: { ...scopeFields(scope), message_id: messageId, content } });
+    const nonce = `e${Date.now()}${Math.random().toString(36).slice(2, 8)}`;
+    this.gateway?.send({ type: scope.kind === "dm" ? frames.editDm : frames.editChannel, payload: { ...scopeFields(scope), message_id: messageId, content, nonce } });
   }
 
   remove(scope: Scope, messageId: Id) {
-    this.gateway?.send({ type: scope.kind === "dm" ? frames.deleteDm : frames.deleteChannel, payload: { ...scopeFields(scope), message_id: messageId } });
+    const nonce = `d${Date.now()}${Math.random().toString(36).slice(2, 8)}`;
+    this.gateway?.send({ type: scope.kind === "dm" ? frames.deleteDm : frames.deleteChannel, payload: { ...scopeFields(scope), message_id: messageId, nonce } });
   }
 
   typing(scope: Scope, on: boolean) {
@@ -110,26 +128,25 @@ export class LiveBackend implements Backend {
   }
 
   async react(scope: Scope, messageId: Id, emoji: string, on: boolean) {
-    const p = reactionProtocol();
-    if (p.mode === "frame") {
-      const type = on ? p.add[scope.kind === "dm" ? "dm" : "channel"] : p.remove[scope.kind === "dm" ? "dm" : "channel"];
-      this.gateway?.send({ type, payload: { ...scopeFields(scope), message_id: messageId, [p.emojiKey]: emoji } });
-      return;
-    }
-    const step = on ? p.add : p.remove;
-    const path = fillPath(step.path, [...scopeIds(scope), messageId], emoji);
-    await this.rest.request(path, { method: step.method, body: step.path.includes(":emoji") ? undefined : JSON.stringify({ emoji }) });
+    // CONFIRMED from flackle.com/app: PUT adds, DELETE removes.
+    const path =
+      scope.kind === "dm"
+        ? paths.dmReaction(scope.conversationId, messageId, emoji)
+        : paths.channelReaction(scope.serverId, scope.channelId, messageId, emoji);
+    await this.rest.call(path, { method: on ? "PUT" : "DELETE" });
   }
 
   async upload(scope: Scope, file: LocalFile, onProgress: (p: number) => void): Promise<Uploaded> {
     const p = uploadProtocol();
     const remembered = await AsyncStorage.getItem(UPLOAD_PATH_KEY).catch(() => null);
-    const order = [...new Set([remembered, ...p.paths].filter(Boolean) as string[])];
+    // CONFIRMED: the chat's own attachments path, multipart "file".
+    const confirmed = scope.kind === "dm" ? paths.dmAttachments : paths.channelAttachments;
+    const order = [...new Set([confirmed, remembered, ...p.paths].filter(Boolean) as string[])];
     let lastErr: unknown;
     for (const tpl of order) {
       const path = fillPath(tpl, scopeIds(scope));
       try {
-        const json = await this.rest.uploadFile(path, p.method, p.fileField, file, onProgress);
+        const json = await this.rest.uploadFile(path, tpl === confirmed ? "POST" : p.method, tpl === confirmed ? "file" : p.fileField, file, onProgress);
         if (tpl !== remembered) AsyncStorage.setItem(UPLOAD_PATH_KEY, tpl).catch(() => {});
         return toUploaded(json, { name: file.name, contentType: file.mimeType, width: file.width, height: file.height });
       } catch (e) {
@@ -147,7 +164,7 @@ export class LiveBackend implements Backend {
 
   connect(onFrame: (f: Frame) => void, onState: (s: ConnectionState) => void) {
     this.gateway?.stop();
-    this.gateway = new LiveTransport(this.session, onFrame, onState);
+    this.gateway = new LiveTransport(this.rest, () => this.serverIds, onFrame, onState);
     this.gateway.start();
   }
 

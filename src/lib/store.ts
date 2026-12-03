@@ -228,7 +228,7 @@ export const useChat = create<Store>()((set, get) => {
     const name = user?.displayName ?? String(p?.display_name ?? p?.username ?? "Someone");
     set((s) => {
       const cur = { ...(s.typing[key] ?? {}) };
-      if (/stop/.test(type)) delete cur[uid];
+      if (/stop/.test(type) || p?.is_typing === false) delete cur[uid];
       else cur[uid] = { name, until: Date.now() + 8000 };
       return { typing: { ...s.typing, [key]: cur } };
     });
@@ -536,6 +536,30 @@ export const useChat = create<Store>()((set, get) => {
         case frames.ack: {
           const nonce = p.nonce != null ? String(p.nonce) : null;
           if (!nonce) return;
+          const status = typeof p.status === "string" ? p.status : "sent";
+          if (status === "edit_ok" || status === "delete_ok") return;
+          if (/queue|hold|pending/i.test(status)) return; // still on its way
+          if (status !== "sent") {
+            // Flackle refused it (slowmode, timed out, not friends, …).
+            const t = ackTimers.get(nonce);
+            if (t) clearTimeout(t);
+            ackTimers.delete(nonce);
+            const reason =
+              typeof p.error === "string" && p.error
+                ? p.error
+                : status === "slowmode"
+                  ? `Slowmode is on${p.retry_after ? `: wait ${Math.ceil(Number(p.retry_after))}s` : ""}`
+                  : status === "timeout"
+                    ? "You're timed out in this server"
+                    : status === "not_friends"
+                      ? "You can only message friends"
+                      : `Not sent (${status.replace(/_/g, " ")})`;
+            for (const [key, c] of Object.entries(get().chats)) {
+              if (!c.messages.some((m) => m.id === pendingId(nonce))) continue;
+              patchMessage(key, pendingId(nonce), (m) => ({ ...m, pending: false, failed: true, failReason: reason }));
+            }
+            return;
+          }
           const t = ackTimers.get(nonce);
           if (t) clearTimeout(t);
           ackTimers.delete(nonce);

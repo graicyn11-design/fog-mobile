@@ -1,30 +1,63 @@
-// Flackle's real-time socket: wss://ws.flackle.com/ws carrying JSON { type, payload } frames.
-// Reconnects with backoff, replays any auth frames captured at sign-in, answers pings, and
-// queues frames sent while disconnected.
+// Flackle's real-time socket, opened the way flackle.com/app opens it:
+//   1. GET /api/ws/url (with the session cookies) → { url, ticket }
+//   2. connect to url?ticket=…&sendq=1&tab=<random id>; the server answers with "hello"
+//   3. send "subscribe_servers" so server channel messages arrive
+//   4. heartbeat: { type: "ping", payload: { idle } } every 45 s, expecting "pong" within 20 s
+// A ticket is good for one connection, so every reconnect fetches a new one.
+// One socket message can carry several JSON frames separated by newlines.
 
 import { AppState, type AppStateStatus } from "react-native";
 
-import { ORIGIN } from "./endpoints";
-import type { Session } from "./session";
+import { HEARTBEAT_MS, HEARTBEAT_TIMEOUT_MS, ORIGIN, WS_TICKET_PATH, frames } from "./endpoints";
+import type { Rest } from "./rest";
 import type { ConnectionState, Frame, Transport } from "./types";
 
 const MAX_QUEUE = 50;
+
+const randomId = () =>
+  "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    return (c === "x" ? r : (r & 0x3) | 0x8).toString(16);
+  });
+
+/** Splits one socket message into frames. */
+export function parseFrames(data: string): Frame[] {
+  const out: Frame[] = [];
+  for (const line of data.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const f = JSON.parse(line);
+      if (f && typeof f.type === "string") out.push(f);
+    } catch {}
+  }
+  return out;
+}
 
 export class Gateway implements Transport {
   readonly kind = "direct";
   private ws: WebSocket | null = null;
   private attempts = 0;
+  private authFailures = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private beat: ReturnType<typeof setTimeout> | null = null;
+  private beatDeadline: ReturnType<typeof setTimeout> | null = null;
+  private lastPong = 0;
   private queue: string[] = [];
   private stopped = true;
+  private opening = false;
   private appSub: { remove(): void } | null = null;
+  /** One id per app run, like a browser tab. */
+  private readonly tab = randomId();
   state: ConnectionState = "idle";
   /** Last few frame types, newest last (for Diagnostics). */
   readonly recent: { dir: "in" | "out"; type: string; at: number }[] = [];
   lastClose?: { code: number; reason: string; at: number };
+  /** What went wrong before the socket opened, if anything (for Diagnostics). */
+  lastError?: string;
 
   constructor(
-    private session: Session,
+    private rest: Rest,
+    private serverIds: () => string[],
     private onFrame: (f: Frame) => void,
     private onState: (s: ConnectionState) => void
   ) {}
@@ -33,7 +66,7 @@ export class Gateway implements Transport {
     if (!this.stopped) return;
     this.stopped = false;
     this.appSub = AppState.addEventListener("change", this.onAppState);
-    this.open();
+    void this.open();
   }
 
   stop() {
@@ -42,109 +75,212 @@ export class Gateway implements Transport {
     this.appSub = null;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+    this.stopBeat();
     const ws = this.ws;
     this.ws = null;
-    ws?.close(1000, "bye");
+    try {
+      ws?.close(1000, "client disconnect");
+    } catch {}
     this.setState("idle");
+  }
+
+  get isOpen() {
+    return !!this.ws && this.ws.readyState === WebSocket.OPEN;
   }
 
   send(frame: Frame) {
     const data = JSON.stringify(frame);
     this.track("out", frame.type);
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) this.ws.send(data);
+    if (this.isOpen) this.ws!.send(data);
     else if (!/typing/.test(frame.type)) {
       this.queue.push(data);
       if (this.queue.length > MAX_QUEUE) this.queue.shift();
     }
   }
 
+  /** Server ids changed (e.g. the list loaded after the socket opened). */
+  subscribe() {
+    const ids = this.serverIds();
+    if (this.isOpen && ids.length) this.send({ type: frames.subscribeServers, payload: { server_ids: ids } });
+  }
+
   private onAppState = (s: AppStateStatus) => {
-    // Phones suspend sockets in the background; reconnect right away when the app returns.
-    if (s === "active" && !this.stopped && (!this.ws || this.ws.readyState > WebSocket.OPEN)) {
+    if (s !== "active" || this.stopped) return;
+    // Phones pause sockets in the background; check it right away when the app comes back.
+    if (!this.ws || this.ws.readyState > WebSocket.OPEN) {
       this.attempts = 0;
-      this.open();
-    }
+      void this.open();
+    } else if (this.isOpen) this.ping();
   };
 
   private setState(s: ConnectionState) {
+    if (this.state === s) return;
     this.state = s;
     this.onState(s);
   }
 
   private track(dir: "in" | "out", type: string) {
+    if (type === "ping" || type === "pong") return;
     this.recent.push({ dir, type, at: Date.now() });
     if (this.recent.length > 40) this.recent.shift();
   }
 
-  private open() {
-    if (this.stopped) return;
+  /** Asks Flackle for a one-time socket ticket. null = signed out. */
+  private async ticket(): Promise<{ url: string; ticket: string } | null> {
+    const res = await this.rest.raw(WS_TICKET_PATH);
+    if (res.status === 401 || res.status === 403) return null;
+    if (!res.ok) throw new Error(`Socket ticket: HTTP ${res.status}`);
+    const json: any = await res.json();
+    if (!json?.ticket) throw new Error("Socket ticket: no ticket in the answer");
+    return { url: String(json.url || "wss://ws.flackle.com/ws"), ticket: String(json.ticket) };
+  }
+
+  private async open() {
+    if (this.stopped || this.opening) return;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+    this.opening = true;
     this.setState(this.attempts ? "reconnecting" : "connecting");
 
-    // Cookies are added by the platform's own cookie store; adding them here too would send two
-    // Cookie headers. Only a header Flackle's web app really used is passed on.
-    const headers: Record<string, string> = { Origin: ORIGIN };
-    if (this.session.headers["authorization"]) headers.Authorization = this.session.headers["authorization"];
-
-    let ws: WebSocket;
+    let t: { url: string; ticket: string } | null;
     try {
-      // React Native's WebSocket accepts headers as a third argument (browsers ignore it).
-      ws = new (WebSocket as any)(this.session.wsUrl, undefined, { headers });
-    } catch {
+      t = await this.ticket();
+    } catch (e) {
+      this.opening = false;
+      this.lastError = e instanceof Error ? e.message : String(e);
       return this.retry();
     }
+    this.opening = false;
+    if (this.stopped) return;
+    if (!t) {
+      this.lastError = "Flackle says you're signed out";
+      return this.setState("signed-out");
+    }
+
+    const url = `${t.url}${t.url.includes("?") ? "&" : "?"}ticket=${encodeURIComponent(t.ticket)}&sendq=1&tab=${this.tab}`;
+    let ws: WebSocket;
+    try {
+      // React Native's WebSocket takes headers as a third argument. The ticket does the signing
+      // in; the origin matches the web app's. The key must be lowercase: Android adds its own
+      // origin (the socket's host) unless it finds exactly "origin".
+      ws = new (WebSocket as any)(url, undefined, { headers: { origin: ORIGIN } });
+    } catch (e) {
+      this.lastError = e instanceof Error ? e.message : String(e);
+      return this.retry();
+    }
+    const old = this.ws;
     this.ws = ws;
+    if (old) {
+      old.onclose = null;
+      try {
+        old.close();
+      } catch {}
+    }
 
     ws.onopen = () => {
       if (this.ws !== ws) return;
       this.attempts = 0;
-      for (const f of this.session.wsAuthFrames) ws.send(JSON.stringify(f));
+      this.authFailures = 0;
+      this.lastError = undefined;
+      this.setState("open");
+      const ids = this.serverIds();
+      if (ids.length) ws.send(JSON.stringify({ type: frames.subscribeServers, payload: { server_ids: ids } }));
       const pending = this.queue.splice(0);
       for (const d of pending) ws.send(d);
-      this.setState("open");
+      this.startBeat();
     };
 
     ws.onmessage = (ev: MessageEvent) => {
       if (this.ws !== ws || typeof ev.data !== "string") return;
-      let f: Frame;
-      try {
-        f = JSON.parse(ev.data);
-      } catch {
-        return;
+      for (const f of parseFrames(ev.data)) {
+        if (f.type === "pong") {
+          this.lastPong = Date.now();
+          continue;
+        }
+        this.track("in", f.type);
+        this.onFrame(f);
       }
-      if (!f || typeof f.type !== "string") return;
-      this.track("in", f.type);
-      if (f.type === "ping" || f.type === "heartbeat") {
-        ws.send(JSON.stringify({ type: f.type === "ping" ? "pong" : "heartbeat_ack", payload: f.payload }));
-        return;
-      }
-      this.onFrame(f);
     };
 
     ws.onerror = () => {};
     ws.onclose = (ev: CloseEvent) => {
       if (this.ws !== ws) return;
       this.ws = null;
+      this.stopBeat();
       this.lastClose = { code: ev.code, reason: ev.reason, at: Date.now() };
-      // 4001/4003/4004 are the usual "not authenticated" codes.
-      if ([4001, 4003, 4004, 1008].includes(ev.code) && this.attempts > 2) return this.setState("signed-out");
+      if (this.stopped) return;
+      // Codes used by flackle.com/app: 4001 = session ended, 4003 = this session was opened
+      // somewhere else, 1012 = server restarting.
+      if (ev.code === 4001) {
+        if (++this.authFailures >= 2) return this.setState("signed-out");
+        void this.rest.refresh().then(() => this.retry(0));
+        return;
+      }
+      if (ev.code === 1012) return this.retry(2000 + Math.random() * 3000);
       this.retry();
     };
   }
 
-  private retry() {
+  private ping() {
+    if (!this.isOpen) return;
+    const sentAt = Date.now();
+    this.ws!.send(JSON.stringify({ type: frames.ping, payload: { idle: AppState.currentState !== "active" } }));
+    if (this.beatDeadline) clearTimeout(this.beatDeadline);
+    const ws = this.ws;
+    this.beatDeadline = setTimeout(() => {
+      this.beatDeadline = null;
+      // No pong: the connection is dead even if the phone hasn't noticed yet.
+      if (this.ws === ws && this.lastPong < sentAt) {
+        try {
+          ws?.close(4002, "heartbeat stall");
+        } catch {}
+        if (this.ws === ws) {
+          this.ws = null;
+          this.stopBeat();
+          this.retry(0);
+        }
+      }
+    }, HEARTBEAT_TIMEOUT_MS);
+  }
+
+  private startBeat() {
+    this.stopBeat();
+    const loop = () => {
+      this.beat = setTimeout(() => {
+        this.ping();
+        loop();
+      }, HEARTBEAT_MS);
+    };
+    loop();
+  }
+
+  private stopBeat() {
+    if (this.beat) clearTimeout(this.beat);
+    if (this.beatDeadline) clearTimeout(this.beatDeadline);
+    this.beat = null;
+    this.beatDeadline = null;
+  }
+
+  private retry(delay?: number) {
     if (this.stopped) return;
+    if (this.timer) clearTimeout(this.timer);
     this.attempts++;
     this.setState(this.attempts > 6 ? "offline" : "reconnecting");
-    const delay = Math.min(30000, 800 * 2 ** Math.min(this.attempts, 6)) * (0.75 + Math.random() * 0.5);
-    this.timer = setTimeout(() => this.open(), delay);
+    const wait = delay ?? Math.min(30000, 800 * 2 ** Math.min(this.attempts, 6)) * (0.75 + Math.random() * 0.5);
+    this.timer = setTimeout(() => void this.open(), wait);
   }
 
   reconnectNow() {
     this.attempts = 0;
-    this.ws?.close();
+    const ws = this.ws;
     this.ws = null;
-    this.open();
+    this.stopBeat();
+    if (ws) {
+      ws.onclose = null;
+      try {
+        ws.close();
+      } catch {}
+    }
+    void this.open();
   }
 }

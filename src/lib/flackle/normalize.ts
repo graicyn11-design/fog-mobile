@@ -194,7 +194,7 @@ export function toUploaded(json: any, fallback: { name: string; contentType: str
   return {
     id: str(a.id ?? a.attachment_id ?? a.file_id),
     url: first(str(a.url), str(a.file_url), str(a.cdn_url), str(a.proxy_url)),
-    name: first(str(a.filename), str(a.name), fallback.name)!,
+    name: first(str(a.file_name), str(a.filename), str(a.name), fallback.name)!,
     contentType: first(str(a.content_type), str(a.mime_type), str(a.contentType), fallback.contentType)!,
     width: a.width ? Number(a.width) : fallback.width,
     height: a.height ? Number(a.height) : fallback.height,

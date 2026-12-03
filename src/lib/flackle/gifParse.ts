@@ -7,6 +7,7 @@ const num = (v: unknown) => (typeof v === "number" ? v : typeof v === "string" &
 
 function fromItem(r: any, i: number): Gif | null {
   if (!r || typeof r !== "object") return null;
+  if (typeof r.type === "string" && r.type !== "gif" && r.file) return null; // KLIPY ads and stickers
   const id = String(r.id ?? r.slug ?? i);
   // Tenor v2 / v1
   const mf = r.media_formats ?? r.media?.[0];

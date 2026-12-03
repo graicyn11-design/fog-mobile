@@ -1,17 +1,16 @@
-// Live connection through Flackle's own web app, running in an invisible web view (SocketHost).
-// Flackle's page signs in to its socket exactly the way it always does (tokens, tickets, cookies,
-// whatever it uses), and this bridge relays every frame to the native app and sends ours through
-// the same socket. All screens stay native; only the transport borrows the page.
-//
-// If the page doesn't get a socket open in time, the direct connection (gateway.ts) takes over.
+// The live connection. The app opens Flackle's socket itself (gateway.ts), the same way
+// flackle.com/app does. If that can't open in time, it falls back to Flackle's own web app
+// running in an invisible web view (SocketHost): the page signs in to its socket as usual, and
+// this bridge relays every frame to the native app and sends ours through the same socket.
 
 import { create } from "zustand";
 
-import { Gateway } from "./gateway";
-import type { Session } from "./session";
+import { Gateway, parseFrames } from "./gateway";
+import type { Rest } from "./rest";
 import type { ConnectionState, Frame, Transport } from "./types";
 
-const OPEN_TIMEOUT = 30_000;
+/** How long the direct socket gets before the web app fallback is tried. */
+const DIRECT_TIMEOUT = 25_000;
 const MAX_QUEUE = 50;
 const AUTH_PAGE = /\/(login|signin|sign-in|register|signup|auth)(\/|$|\?)/i;
 
@@ -139,18 +138,13 @@ export class PageTransport implements Transport {
         this.lastClose = { code: Number(data?.code) || 0, reason: String(data?.reason ?? ""), at: Date.now() };
         if (this.state === "open") this.setState("reconnecting"); // Flackle's page reconnects by itself
         return;
-      case "frame": {
-        let f: Frame;
-        try {
-          f = JSON.parse(String(data));
-        } catch {
-          return;
+      case "frame":
+        for (const f of parseFrames(String(data))) {
+          if (f.type === "pong") continue;
+          this.track("in", f.type);
+          this.onFrame(f);
         }
-        if (!f || typeof f.type !== "string") return;
-        this.track("in", f.type);
-        this.onFrame(f);
         return;
-      }
       case "ping":
         if (data?.open && this.state !== "open") this.onBridge("open", {});
         // Flackle's page bounced to its login screen: the session has ended.
@@ -166,63 +160,84 @@ export class PageTransport implements Transport {
   }
 }
 
-// ---------- page first, direct as backup ----------
+// ---------- direct first, the web app as backup ----------
 
 export class LiveTransport implements Transport {
-  kind = "page";
+  kind = "direct";
   state: ConnectionState = "idle";
-  private page: PageTransport;
-  private direct: Gateway | null = null;
+  private direct: Gateway;
+  private page: PageTransport | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
 
-  constructor(private session: Session, private onFrame: (f: Frame) => void, private onState: (s: ConnectionState) => void) {
-    this.page = new PageTransport(onFrame, (s) => this.relay(s));
+  constructor(rest: Rest, serverIds: () => string[], private onFrame: (f: Frame) => void, private onState: (s: ConnectionState) => void) {
+    this.direct = new Gateway(rest, serverIds, onFrame, (s) => !this.page && this.relay(s));
   }
 
   get recent() {
-    return (this.direct ?? this.page).recent;
+    return (this.page ?? this.direct).recent;
   }
   get lastClose() {
-    return (this.direct ?? this.page).lastClose;
+    return (this.page ?? this.direct).lastClose;
+  }
+  get lastError() {
+    return this.direct.lastError;
   }
 
   private relay(s: ConnectionState) {
     this.state = s;
     this.onState(s);
+    if (s === "open" && this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
   }
 
   start() {
-    this.page.start();
-    this.timer = setTimeout(() => {
-      if (this.page.state !== "open" && this.page.state !== "signed-out") this.useDirect();
-    }, OPEN_TIMEOUT);
+    this.direct.start();
+    this.armFallback();
   }
 
-  private useDirect() {
-    this.kind = "direct (page didn't connect)";
-    this.page.stop();
-    this.direct = new Gateway(this.session, this.onFrame, (s) => this.relay(s));
-    this.direct.start();
+  private armFallback() {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      const s = this.direct.state;
+      if (s !== "open" && s !== "signed-out" && s !== "idle") this.usePage();
+    }, DIRECT_TIMEOUT);
+  }
+
+  private usePage() {
+    this.kind = "web app (direct didn't connect)";
+    this.direct.stop();
+    this.page = new PageTransport(this.onFrame, (s) => this.relay(s));
+    this.page.start();
+  }
+
+  /** Re-sends the server subscription after the server list changes. */
+  subscribe() {
+    if (!this.page) this.direct.subscribe();
   }
 
   stop() {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
-    this.page.stop();
-    this.direct?.stop();
-    this.direct = null;
+    this.page?.stop();
+    this.direct.stop();
   }
 
   send(frame: Frame) {
-    (this.direct ?? this.page).send(frame);
+    (this.page ?? this.direct).send(frame);
   }
 
+  /** Tries the direct socket again (and drops the web app fallback). */
   reconnectNow() {
-    (this.direct ?? this.page).reconnectNow();
-  }
-
-  /** For SocketHost. */
-  get pageTransport() {
-    return this.page;
+    if (this.page) {
+      this.page.stop();
+      this.page = null;
+      this.kind = "direct";
+      this.direct.start();
+    }
+    this.direct.reconnectNow();
+    this.armFallback();
   }
 }

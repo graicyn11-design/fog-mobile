@@ -3,8 +3,8 @@
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
-import { ORIGIN, candidates } from "./endpoints";
-import { bearerFromStorage, type Session } from "./session";
+import { ORIGIN, REFRESH_PATH, candidates } from "./endpoints";
+import type { Session } from "./session";
 
 export class HttpError extends Error {
   constructor(public status: number, public path: string, body?: string) {
@@ -34,37 +34,82 @@ export class Rest {
     return this.session.apiOrigin || ORIGIN;
   }
 
+  // Flackle signs requests with its session cookies, which the web view shares with the app's
+  // own requests. Setting a Cookie header by hand would replace them, so none is added here.
   headers(): Record<string, string> {
-    const h: Record<string, string> = {
+    return {
       Accept: "application/json",
       Origin: ORIGIN,
-      Referer: ORIGIN + "/",
+      Referer: ORIGIN + "/app",
+      "X-Requested-With": "XMLHttpRequest",
       ...this.session.headers,
     };
-    if (!Object.keys(this.session.headers).some((k) => k.toLowerCase() === "authorization")) {
-      const bearer = bearerFromStorage(this.session.storageTokens);
-      if (bearer) h.Authorization = `Bearer ${bearer}`;
+  }
+
+  private refreshing: Promise<boolean> | null = null;
+  private refreshedAt = 0;
+
+  /** Flackle's access cookie is short-lived; this trades the refresh cookie for a new one. */
+  refresh(): Promise<boolean> {
+    if (Date.now() - this.refreshedAt < 5000) return Promise.resolve(true);
+    if (!this.refreshing) {
+      this.refreshing = fetch(ORIGIN + REFRESH_PATH, { method: "POST", credentials: "include", headers: this.headers() })
+        .then((r) => {
+          if (r.ok) this.refreshedAt = Date.now();
+          return r.ok;
+        })
+        .catch(() => false)
+        .finally(() => {
+          this.refreshing = null;
+        });
     }
-    // HttpOnly cookies already ride along via the shared cookie store; readable ones are added
-    // explicitly too in case the platform didn't sync them.
-    if (this.session.cookie) h.Cookie = this.session.cookie;
-    return h;
+    return this.refreshing;
+  }
+
+  /** fetch with the session, refreshing once and retrying when the access cookie has expired. */
+  async raw(path: string, init: RequestInit = {}): Promise<Response> {
+    const go = () =>
+      fetch(path.startsWith("http") ? path : this.origin + path, {
+        ...init,
+        credentials: "include",
+        headers: { ...this.headers(), ...(init.body ? { "Content-Type": "application/json" } : {}), ...(init.headers as any) },
+      });
+    let res = await go();
+    if (res.status === 401 && (await this.refresh())) res = await go();
+    return res;
   }
 
   async request<T = any>(path: string, init: RequestInit = {}): Promise<T> {
-    const res = await fetch(this.origin + path, {
-      ...init,
-      credentials: "include",
-      headers: { ...this.headers(), ...(init.body ? { "Content-Type": "application/json" } : {}), ...(init.headers as any) },
-    });
+    const res = await this.raw(path, init);
     if (!res.ok) throw new HttpError(res.status, path, await res.text().catch(() => ""));
     const type = res.headers.get("content-type") || "";
     if (!type.includes("json")) throw new HttpError(res.status, path, "not JSON");
     return res.json();
   }
 
+  /** Like request, for calls that may answer with no body (204). */
+  async call(path: string, init: RequestInit = {}): Promise<any> {
+    const res = await this.raw(path, init);
+    if (!res.ok) throw new HttpError(res.status, path, await res.text().catch(() => ""));
+    const text = await res.text().catch(() => "");
+    try {
+      return text ? JSON.parse(text) : null;
+    } catch {
+      return null;
+    }
+  }
+
   /** Multipart upload with progress (fetch can't report upload progress; XHR can). */
-  uploadFile(path: string, method: string, field: string, file: { uri: string; name: string; mimeType: string }, onProgress: (p: number) => void): Promise<any> {
+  async uploadFile(path: string, method: string, field: string, file: { uri: string; name: string; mimeType: string }, onProgress: (p: number) => void): Promise<any> {
+    try {
+      return await this.uploadOnce(path, method, field, file, onProgress);
+    } catch (e) {
+      if (e instanceof HttpError && e.status === 401 && (await this.refresh())) return this.uploadOnce(path, method, field, file, onProgress);
+      throw e;
+    }
+  }
+
+  private uploadOnce(path: string, method: string, field: string, file: { uri: string; name: string; mimeType: string }, onProgress: (p: number) => void): Promise<any> {
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       xhr.open(method, this.origin + path);

@@ -14,7 +14,7 @@ Every push to `main` builds both apps on GitHub and, if the Android build opens 
 - **Chat:**
   - servers, channels, DMs and group DMs, with live messages
   - replies, edits, deletes, typing indicators, unread badges, and copying text or IDs
-  - live messages travel over flackle.com's own connection, run in a hidden web view, so they sign in the same way the site does. If that can't connect within 30 seconds, the app connects directly instead. **You → Diagnostics** shows which one is in use.
+  - live messages use Flackle's own socket, opened the same way flackle.com/app opens it (a one-time ticket from your session). If that can't connect within 25 seconds, the app falls back to Flackle's web app running out of sight. **You → Diagnostics** shows which one is in use.
 - **GIFs:** the smiley button in the message box opens Emoji and GIFs tabs with GIF search. GIF links in messages play inline.
 - **Photos and files:** send from your library, the camera or Files, with a preview first and upload progress.
 - **Reactions:** quick reactions on long press, a full emoji picker, and tap a reaction to add or remove yours.

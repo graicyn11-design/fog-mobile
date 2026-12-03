@@ -21,6 +21,28 @@ These notes come from Fog Client's injected scripts (`core.js`, `message-logger.
 - The server leaves deleted messages out of history.
 - Message fields: `id`, `content`, `sender { display_name, username }`, `is_deleted`, `channel_id` or `conversation_id`.
 
+## Confirmed from flackle.com/app (December 2026)
+
+- The web app lives at `/app`; `/` is a landing page.
+- Auth is cookie-based. When a call answers 401, `POST /api/auth/refresh` (with `X-Requested-With: XMLHttpRequest`) renews the access cookie, then the call is retried.
+- `GET /api/entry?locale=…` bootstraps `me`, `conversations`, `servers.servers`, `social.friends`. `GET /api/auth/me`, `GET /api/servers` (`{ servers }`), `GET /api/conversations` (array) and `GET /api/servers/{id}/channels` (`{ categories, channels, permissions }`) also work.
+- **Socket:** `GET /api/ws/url` → `{ url, ticket }`. Connect to `url?ticket=…&sendq=1&tab=<uuid>`. Each ticket is good for one connection.
+  - The server sends `hello` first, with `v`, `session_id`, `presences`, `activities`, `queued_sends`, `released_sends`.
+  - Send `subscribe_servers { server_ids }` after opening, or server channel events don't arrive.
+  - Heartbeat: `ping { idle }` every 45 s → `pong`. The web app gives up after 20 s with no pong.
+  - One socket message can hold several frames separated by `\n`.
+  - Close codes: 1000 and 4001 (session ended) aren't retried, 4003 means taken over, 1012 means the server is restarting.
+- `message_ack { nonce, status, message_id, error?, retry_after? }`, where status is `sent`, `edit_ok`, `delete_ok`, `slowmode`, `timeout`, `not_friends` or `pending_deletion`.
+- Channel frames carry `server_id` as well as `channel_id`. Edits and deletes carry a `nonce`. Replies use `reply_to_message_id`.
+- Typing comes in as `typing { conversation_id, user_id, is_typing }` and `channel_typing { server_id, channel_id, user_id, is_typing }`.
+- **Reactions:** `PUT` adds and `DELETE` removes, on these paths:
+  - channels: `/api/servers/{s}/channels/{c}/messages/{m}/reactions/{emoji}/@me`
+  - DMs: `/api/conversations/{id}/messages/{m}/reactions/{emoji}`
+- **Uploads:** multipart `file` to `/api/servers/{s}/channels/{c}/attachments` or `/api/conversations/{id}/attachments`.
+  - The answer is `{ attachments: [{ url, file_name, file_size, content_type, width, height, expires_at }] }`, and those objects go in the send frame's `attachments`.
+  - Video, audio, PDF and zip files use a multipart upload through `…/attachments/direct` instead.
+- **GIFs:** `GET /api/gifs` → `{ klipy: { app_key, customer_id }, folders, saved }`. The picker then calls `https://api.klipy.com/api/v1/{app_key}/gifs/search` (or `trending`) with `q`, `page`, `per_page=24`, `customer_id`, `content_filter=medium` and `format_filter`.
+
 ## WebSocket: `wss://ws.flackle.com/ws`
 
 Frames are JSON `{ type, payload }`.
