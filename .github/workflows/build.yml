@@ -151,8 +151,47 @@ jobs:
           name: Flackle-ios
           path: Flackle-unsigned.ipa
 
+  ios-fallback:
+    # Apple-chip Macs are sometimes all busy and the job above gives up; try an Intel Mac then.
+    needs: [unpack, ios]
+    if: ${{ always() && needs.unpack.result == 'success' && needs.ios.result != 'success' && needs.ios.result != 'skipped' }}
+    runs-on: macos-26-intel
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.unpack.outputs.sha }}
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx expo prebuild --platform ios
+      - name: Build (unsigned)
+        shell: bash
+        run: |
+          WS=$(ls -d ios/*.xcworkspace | head -1)
+          SCHEME=$(basename "$WS" .xcworkspace)
+          xcodebuild -quiet -workspace "$WS" -scheme "$SCHEME" -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+      - name: Package IPA
+        shell: bash
+        run: |
+          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry Flackle-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Flackle-ios-intel
+          path: Flackle-unsigned.ipa
+
   release:
-    needs: [android, android-smoke, ios]
+    needs: [android, android-smoke, ios, ios-fallback]
     if: ${{ always() && needs.android-smoke.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
@@ -182,13 +221,14 @@ jobs:
           fi
 
   attach-ios:
-    needs: ios
-    if: ${{ inputs.ios_for_release && needs.ios.result == 'success' }}
+    needs: [ios, ios-fallback]
+    if: ${{ always() && inputs.ios_for_release && (needs.ios.result == 'success' || needs.ios-fallback.result == 'success') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: Flackle-ios
+          pattern: Flackle-ios*
+          merge-multiple: true
       - name: Add the iPhone file to the release
         shell: bash
         env:
