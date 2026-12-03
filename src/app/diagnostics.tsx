@@ -1,4 +1,4 @@
-// What Fog learned about Flackle and how the connection is doing. Like Fog Client's -doctor.
+// What the app learned about Flackle's API and how the connection is doing.
 // The copied report lists header NAMES only, never their values, so it's safe to share.
 
 import * as Clipboard from "expo-clipboard";
@@ -88,7 +88,7 @@ export default function Diagnostics() {
         <Text style={{ color: t.c.textFaint, fontSize: t.f(12), marginTop: t.s(6) }}>Seen while signing in:</Text>
         {report.apiPathsSeenAtSignIn.length ? report.apiPathsSeenAtSignIn.map((p) => <Line key={p} color={t.c.textMuted}>{p}</Line>) : <Line color={t.c.textFaint}>none</Line>}
       </Block>
-      <Block title="Learned with Teach Fog">
+      <Block title="Learned during setup">
         <Line color={learned.reactions === "default guess" ? t.c.textFaint : t.c.text}>reactions: {learned.reactions}</Line>
         <Line color={learned.uploads === "default guess" ? t.c.textFaint : t.c.text}>uploads: {learned.uploads}</Line>
         <Line color={learned.voice === "not seen yet" ? t.c.textFaint : t.c.text}>voice: {learned.voice}</Line>
@@ -116,7 +116,7 @@ export default function Diagnostics() {
           toast("Looking for endpoints again");
         }}
       />
-      <Button title="Forget what Teach Fog learned" icon="trash-outline" kind="secondary" onPress={() => resetLearned().then(() => toast("Back to default guesses"))} />
+      <Button title="Forget what setup learned" icon="trash-outline" kind="secondary" onPress={() => resetLearned().then(() => toast("Back to default guesses"))} />
       <Button
         title="Copy report"
         icon="copy-outline"

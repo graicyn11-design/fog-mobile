@@ -14,7 +14,7 @@ export class HttpError extends Error {
 
 export type Resource = keyof typeof candidates;
 
-const RESOLVED_KEY = "fog.endpoints.v1";
+const RESOLVED_KEY = "flackle.endpoints.v1";
 
 export interface ProbeLog {
   resource: Resource;

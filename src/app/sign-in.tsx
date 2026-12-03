@@ -1,5 +1,5 @@
 // Sign in on flackle.com in an in-app browser, the way apps do "Sign in with …". The page is
-// Flackle's own; Fog only watches how the signed-in web app talks to its API (see session.ts).
+// Flackle's own; the app only watches how the signed-in web app talks to its API (see session.ts).
 
 import { Stack, useRouter } from "expo-router";
 import { useRef, useState } from "react";
@@ -26,13 +26,13 @@ export default function SignIn() {
   const [saving, setSaving] = useState(false);
 
   const onMessage = (e: WebViewMessageEvent) => {
-    let msg: { fog?: number } & CaptureEvent;
+    let msg: { appCapture?: number } & CaptureEvent;
     try {
       msg = JSON.parse(e.nativeEvent.data);
     } catch {
       return;
     }
-    if (msg?.fog !== 1) return;
+    if (msg?.appCapture !== 1) return;
     useLearned.getState().apply(msg);
     session.current = applyCapture(session.current, msg);
     const url = msg.kind === "storage" ? msg.data.href : href;
@@ -43,7 +43,7 @@ export default function SignIn() {
   const finish = async () => {
     if (!ready) {
       const go = await new Promise<boolean>((res) =>
-        Alert.alert("Finish signing in?", "Fog hasn't seen Flackle load your chats yet. If you're signed in, you can continue anyway.", [
+        Alert.alert("Finish signing in?", "Flackle hasn't loaded your chats yet. If you're signed in, you can continue anyway.", [
           { text: "Keep waiting", style: "cancel", onPress: () => res(false) },
           { text: "Continue", onPress: () => res(true) },
         ])
@@ -57,7 +57,7 @@ export default function SignIn() {
   };
 
   if (Platform.OS === "web") {
-    return <EmptyState icon="phone-portrait-outline" title="Open Fog on your phone to sign in" body="The in-app sign-in uses the phone's browser engine." />;
+    return <EmptyState icon="phone-portrait-outline" title="Open the app on your phone to sign in" body="The in-app sign-in uses the phone's browser engine." />;
   }
 
   return (

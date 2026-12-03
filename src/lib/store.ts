@@ -2,7 +2,6 @@
 // folded in here. Sends are optimistic: a "pending-<nonce>" row shows at once and is swapped for
 // the real message when Flackle's message_ack (or the echo) arrives.
 
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import { create } from "zustand";
 
 import { frames } from "./flackle/endpoints";
@@ -25,9 +24,7 @@ import {
   type Uploaded,
   type User,
 } from "./flackle/types";
-import { useSettings } from "./settings";
 import { toast } from "./toast";
-import { clearUrls } from "./util/clearUrls";
 import { isPendingId, newNonce, pendingId } from "./util/ids";
 
 /** Other modules (notifications, voice) listen here instead of importing back into the store. */
@@ -69,15 +66,6 @@ export interface TypingUser {
   until: number;
 }
 
-export interface LogEntry {
-  id: Id;
-  scope: ScopeKey;
-  author: string;
-  content: string;
-  deletedAt?: number;
-  edits: { content: string; at: number }[];
-}
-
 interface Store {
   backend: Backend | null;
   me: User | null;
@@ -95,7 +83,6 @@ interface Store {
   unread: Record<ScopeKey, number>;
   activeScope: ScopeKey | null;
   selectedServerId: Id | null;
-  log: LogEntry[];
 
   start(backend: Backend): Promise<void>;
   stop(): void;
@@ -115,17 +102,13 @@ interface Store {
   remove(scope: Scope, msg: Message): void;
   typingPing(scope: Scope, on: boolean): void;
   handleFrame(f: Frame): void;
-  clearLog(): void;
 }
 
-const LOG_KEY = "fog.msglog.v1";
-const MAX_LOG = 1000;
 const ACK_TIMEOUT = 15_000;
 const emptyChat = (): ChatState => ({ messages: [], hasMore: true, loading: false, loadedOnce: false });
 const ackTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const uploadedFor = new Map<string, Uploaded[]>(); // nonce -> finished uploads (reused on retry)
 let convReloadTimer: ReturnType<typeof setTimeout> | null = null;
-let logSaveTimer: ReturnType<typeof setTimeout> | null = null;
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -153,21 +136,6 @@ export const useChat = create<Store>()((set, get) => {
     set((s) => {
       const cur = s.chats[key] ?? emptyChat();
       return { chats: { ...s.chats, [key]: { ...cur, ...fn(cur) } } };
-    });
-
-  const saveLog = () => {
-    if (logSaveTimer) clearTimeout(logSaveTimer);
-    logSaveTimer = setTimeout(() => AsyncStorage.setItem(LOG_KEY, JSON.stringify(get().log.slice(-MAX_LOG))).catch(() => {}), 300);
-  };
-
-  const logEntry = (msg: Message, patch: (e: LogEntry) => LogEntry) =>
-    set((s) => {
-      const i = s.log.findIndex((e) => e.id === msg.id);
-      const base: LogEntry = i >= 0 ? s.log[i] : { id: msg.id, scope: msg.scope, author: msg.author.displayName, content: msg.content, edits: [] };
-      const next = patch(base);
-      const log = i >= 0 ? s.log.map((e, j) => (j === i ? next : e)) : [...s.log, next].slice(-MAX_LOG);
-      saveLog();
-      return { log };
     });
 
   /** A channel frame may omit server_id; find the scope from what's loaded. */
@@ -234,35 +202,19 @@ export const useChat = create<Store>()((set, get) => {
 
   const applyEdit = (key: ScopeKey | null, id: Id, content: string) => {
     const keys = key ? [key] : Object.keys(get().chats);
-    const { showEditHistory } = useSettings.getState();
     for (const k of keys) {
       const old = get().chats[k]?.messages.find((m) => m.id === id);
       if (!old || old.content === content) continue;
-      if (showEditHistory) logEntry(old, (e) => ({ ...e, content, edits: [...e.edits, { content: old.content, at: Date.now() }] }));
-      patchChat(k, (c) => ({
-        messages: c.messages.map((m) =>
-          m.id === id ? { ...m, content, editedAt: Date.now(), editHistory: showEditHistory ? [...(m.editHistory ?? []), old.content] : m.editHistory } : m
-        ),
-      }));
+      patchChat(k, (c) => ({ messages: c.messages.map((m) => (m.id === id ? { ...m, content, editedAt: Date.now() } : m)) }));
     }
   };
 
   const applyDelete = (key: ScopeKey | null, ids: Id[]) => {
     const keys = key ? [key] : Object.keys(get().chats);
-    const { keepDeleted } = useSettings.getState();
     for (const k of keys) {
       const chat = get().chats[k];
-      if (!chat) continue;
-      const hit = chat.messages.filter((m) => ids.includes(m.id));
-      if (!hit.length) continue;
-      // Message Logger: other people's deletes stay on screen, marked; yours go away.
-      const keep = keepDeleted ? hit.filter((m) => !isMine(m)) : [];
-      for (const m of keep) logEntry(m, (e) => ({ ...e, content: e.content || m.content, deletedAt: Date.now() }));
-      patchChat(k, (c) => ({
-        messages: c.messages
-          .filter((m) => !ids.includes(m.id) || keep.includes(m))
-          .map((m) => (keep.includes(m) ? { ...m, deletedKept: true } : m)),
-      }));
+      if (!chat || !chat.messages.some((m) => ids.includes(m.id))) continue;
+      patchChat(k, (c) => ({ messages: c.messages.filter((m) => !ids.includes(m.id)) }));
     }
   };
 
@@ -375,14 +327,10 @@ export const useChat = create<Store>()((set, get) => {
     unread: {},
     activeScope: null,
     selectedServerId: null,
-    log: [],
 
     async start(backend) {
       get().stop();
       set({ backend, connection: "connecting" });
-      AsyncStorage.getItem(LOG_KEY)
-        .then((raw) => raw && set({ log: JSON.parse(raw) }))
-        .catch(() => {});
       backend.connect(
         (f) => get().handleFrame(f),
         (connection) => set({ connection })
@@ -472,7 +420,7 @@ export const useChat = create<Store>()((set, get) => {
           // Keep pending sends, live arrivals newer than the page, and logger-kept deletes.
           const pageIds = new Set(page.messages.map((m) => m.id));
           const newest = page.messages[page.messages.length - 1]?.id;
-          const extra = c.messages.filter((m) => !pageIds.has(m.id) && (isPendingId(m.id) || m.deletedKept || (newest && compareIds(m.id, newest) > 0)));
+          const extra = c.messages.filter((m) => !pageIds.has(m.id) && (isPendingId(m.id) || (newest && compareIds(m.id, newest) > 0)));
           let merged = page.messages;
           for (const m of extra) merged = upsert(merged, m);
           return { messages: merged, hasMore: page.hasMore, loading: false, loadedOnce: true };
@@ -503,7 +451,7 @@ export const useChat = create<Store>()((set, get) => {
     send(scope, text, replyTo, files) {
       const b = get().backend;
       if (!b) return;
-      const content = useSettings.getState().clearUrls ? clearUrls(text) : text;
+      const content = text;
       const nonce = newNonce();
       const key = scopeKey(scope);
       const me = get().me ?? { id: "me", username: "you", displayName: "You" };
@@ -542,7 +490,7 @@ export const useChat = create<Store>()((set, get) => {
     },
 
     edit(scope, id, text) {
-      const content = useSettings.getState().clearUrls ? clearUrls(text) : text;
+      const content = text;
       const key = scopeKey(scope);
       patchChat(key, (c) => ({ messages: c.messages.map((m) => (m.id === id ? { ...m, content, editedAt: Date.now() } : m)) }));
       get().backend?.edit(scope, id, content);
@@ -556,7 +504,6 @@ export const useChat = create<Store>()((set, get) => {
     },
 
     typingPing(scope, on) {
-      if (useSettings.getState().silentTyping) return; // Fog "Silent Typing"
       get().backend?.typing(scope, on);
     },
 
@@ -614,11 +561,6 @@ export const useChat = create<Store>()((set, get) => {
       }
       if (/typing/.test(f.type)) return applyTyping(f.type, p);
       if (/ready|hello|init|snapshot|session/i.test(f.type)) ingestSnapshot(p);
-    },
-
-    clearLog() {
-      set({ log: [] });
-      AsyncStorage.removeItem(LOG_KEY).catch(() => {});
     },
   };
 });

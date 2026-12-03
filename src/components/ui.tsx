@@ -31,21 +31,11 @@ export function Avatar({ name, url, size = 40, square = false }: { name: string;
   );
 }
 
-/** The Fog mark: three soft drifting bars. Original artwork, drawn with views. */
-export function FogMark({ size = 64, color }: { size?: number; color?: string }) {
+/** The app icon (same artwork as the launcher icon). */
+export function AppIcon({ size = 64 }: { size?: number }) {
   const t = useTheme();
   const px = t.s(size);
-  const c = color ?? t.c.accent;
-  const bar = (w: number, left: number, o: number) => (
-    <View style={{ width: px * w, height: px * 0.13, borderRadius: px, backgroundColor: c, opacity: o, marginLeft: px * left, marginVertical: px * 0.05 }} />
-  );
-  return (
-    <View style={{ width: px, height: px, borderRadius: px * 0.28, backgroundColor: t.c.surfaceAlt, justifyContent: "center", paddingHorizontal: px * 0.14 }}>
-      {bar(0.5, 0.08, 0.55)}
-      {bar(0.68, 0, 1)}
-      {bar(0.42, 0.22, 0.75)}
-    </View>
-  );
+  return <Image source={require("../../assets/icon.png")} style={{ width: px, height: px, borderRadius: px * 0.23 }} contentFit="cover" />;
 }
 
 export function Button({

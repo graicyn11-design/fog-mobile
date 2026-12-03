@@ -1,5 +1,5 @@
 // Runs inside Flackle's own page (in an invisible web view) so Flackle's real voice engine does
-// the call, while Fog shows native controls. Robust parts don't depend on Flackle's markup:
+// the call, while the app shows native controls. Robust parts don't depend on Flackle's markup:
 //   - mute/deafen work on the actual audio tracks (getUserMedia / RTCPeerConnection hooks),
 //   - "connected" comes from the peer connection's own state,
 //   - voice activity comes from measuring the audio.
@@ -8,9 +8,9 @@
 
 export const VOICE_BRIDGE = `
 (function () {
-  if (window.__fogVoice) return;
+  if (window.__appVoice) return;
   var post = function (type, data) {
-    try { window.ReactNativeWebView.postMessage(JSON.stringify({ fogVoice: 1, type: type, data: data || {} })); } catch (e) {}
+    try { window.ReactNativeWebView.postMessage(JSON.stringify({ appVoice: 1, type: type, data: data || {} })); } catch (e) {}
   };
   var pcs = [], localStreams = [], remoteStreams = [], muted = false, deafened = false, state = "idle", busy = false;
   var setState = function (s, extra) { state = s; post("state", Object.assign({ state: s }, extra || {})); };
@@ -143,7 +143,7 @@ export const VOICE_BRIDGE = `
     return null;
   };
 
-  window.__fogVoice = {
+  window.__appVoice = {
     join: async function (t) {
       if (busy || state === "connected") return;
       busy = true;
@@ -186,4 +186,4 @@ true;
 `;
 
 export const voiceCall = (fn: "join" | "leave" | "setMute" | "setDeafen", arg?: unknown) =>
-  `window.__fogVoice && window.__fogVoice.${fn}(${arg === undefined ? "" : JSON.stringify(arg)}); true;`;
+  `window.__appVoice && window.__appVoice.${fn}(${arg === undefined ? "" : JSON.stringify(arg)}); true;`;

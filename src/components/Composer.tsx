@@ -90,7 +90,7 @@ export function Composer({
 
   const takePhoto = async () => {
     const perm = await ImagePicker.requestCameraPermissionsAsync();
-    if (!perm.granted) return toast("Camera access is off for Fog in Settings");
+    if (!perm.granted) return toast("Camera access is off for Flackle in Settings");
     const res = await ImagePicker.launchCameraAsync({ quality: 0.85 });
     if (!res.canceled) addFiles(res.assets.map(fromAsset));
   };

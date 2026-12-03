@@ -22,12 +22,12 @@ export interface VoiceParticipant {
 }
 
 const REASONS: Record<string, string> = {
-  "not-signed-in": "Flackle's voice page isn't signed in. Sign out of Fog and sign in again.",
+  "not-signed-in": "Flackle's voice page isn't signed in. Sign out and sign in again.",
   "channel-not-found": "Couldn't find this channel on Flackle's page. Open the page and tap it yourself.",
   "no-voice-started": "Flackle's page didn't start a call. Open the page and join from there.",
   "rtc-timeout": "The call didn't connect. Check your connection and try again.",
   "rtc-failed": "The call connection failed. Try again.",
-  mic: "Fog can't use the microphone. Turn it on for Fog in your phone's Settings.",
+  mic: "Flackle can't use the microphone. Turn it on in your phone's Settings.",
 };
 
 interface VoiceStore {

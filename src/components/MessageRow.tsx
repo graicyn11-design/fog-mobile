@@ -109,8 +109,6 @@ export const MessageRow = memo(function MessageRow({
 }) {
   const clock24 = useSettings((s) => s.clock24);
   const showAvatars = useSettings((s) => s.showAvatars);
-  const showEditHistory = useSettings((s) => s.showEditHistory);
-  const blurImages = useSettings((s) => s.blurImages);
 
   const compact = t.compact;
   const avatarSize = compact ? 28 : 38;
@@ -136,9 +134,9 @@ export const MessageRow = memo(function MessageRow({
           paddingHorizontal: padX,
           paddingTop: head ? t.s(compact ? 6 : 10) : t.s(compact ? 1 : 2),
           paddingBottom: t.s(compact ? 1 : 2),
-          backgroundColor: pressed ? t.c.surfaceAlt : m.deletedKept ? t.c.deleted : flags.mentionsMe ? t.c.mention : "transparent",
-          borderLeftWidth: m.deletedKept || flags.mentionsMe ? 3 : 0,
-          borderLeftColor: m.deletedKept ? t.c.danger : t.c.warning,
+          backgroundColor: pressed ? t.c.surfaceAlt : flags.mentionsMe ? t.c.mention : "transparent",
+          borderLeftWidth: flags.mentionsMe ? 3 : 0,
+          borderLeftColor: t.c.warning,
           opacity: m.pending ? 0.55 : 1,
         })}
         accessibilityHint="Long-press for options"
@@ -169,20 +167,12 @@ export const MessageRow = memo(function MessageRow({
                 <Text style={{ color: t.c.textFaint, fontSize: t.f(11.5) }}>{timeOf(m.createdAt, clock24)}</Text>
               </View>
             ) : null}
-            {showEditHistory && m.editHistory?.length
-              ? m.editHistory.map((old, i) => (
-                  <Text key={i} style={{ color: t.c.textFaint, fontSize: t.f(13, true), textDecorationLine: "line-through" }}>
-                    {old}
-                  </Text>
-                ))
-              : null}
             {m.content ? <MessageText content={m.content} t={t} myName={myName} /> : null}
             {m.attachments.map((a, i) => (
-              <AttachmentView key={a.url + i} a={a} t={t} maxWidth={mediaWidth} blur={blurImages} />
+              <AttachmentView key={a.url + i} a={a} t={t} maxWidth={mediaWidth} blur={false} />
             ))}
             {m.editedAt && !m.pending ? <Text style={{ color: t.c.textFaint, fontSize: t.f(11) }}>(edited)</Text> : null}
             <Reactions m={m} t={t} onToggle={onToggleReaction} onAdd={onAddReaction} />
-            {m.deletedKept ? <Text style={{ color: t.c.danger, fontSize: t.f(11.5), fontWeight: "700", marginTop: t.s(2) }}>Deleted</Text> : null}
             {m.failed ? (
               <Text style={{ color: t.c.danger, fontSize: t.f(12.5), marginTop: t.s(2) }}>
                 {m.failReason?.startsWith("HTTP") || m.failReason?.startsWith("Upload") ? "Upload failed. Tap to retry." : "Didn't send. Tap to retry."}

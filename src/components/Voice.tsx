@@ -43,7 +43,7 @@ export function VoiceHost() {
   const onMessage = (e: WebViewMessageEvent) => {
     try {
       const m = JSON.parse(e.nativeEvent.data);
-      if (m?.fogVoice === 1) onBridge(m.type, m.data);
+      if (m?.appVoice === 1) onBridge(m.type, m.data);
     } catch {}
   };
 

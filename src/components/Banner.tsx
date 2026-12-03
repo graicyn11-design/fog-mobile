@@ -1,4 +1,4 @@
-// In-app message banner (shown while Fog is open, for chats you aren't looking at), and the
+// In-app message banner (shown while the app is open, for chats you aren't looking at), and the
 // handler that opens the right chat when a system notification is tapped.
 
 import * as Notifications from "expo-notifications";

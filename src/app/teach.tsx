@@ -1,4 +1,4 @@
-// Teach Fog: do a few things once on flackle.com, and Fog learns exactly which requests Flackle
+// Feature setup: do a few things once on flackle.com, and the app learns exactly which requests Flackle
 // uses for them (reactions, uploads, voice). Only field names and kinds are recorded.
 
 import { Stack, useRouter } from "expo-router";
@@ -46,12 +46,12 @@ export default function Teach() {
 
   const onMessage = (e: WebViewMessageEvent) => {
     try {
-      const msg = JSON.parse(e.nativeEvent.data) as { fog?: number } & CaptureEvent;
-      if (msg?.fog === 1) apply(msg);
+      const msg = JSON.parse(e.nativeEvent.data) as { appCapture?: number } & CaptureEvent;
+      if (msg?.appCapture === 1) apply(msg);
     } catch {}
   };
 
-  if (Platform.OS === "web") return <EmptyState icon="phone-portrait-outline" title="Open Fog on your phone to use Teach Fog" />;
+  if (Platform.OS === "web") return <EmptyState icon="phone-portrait-outline" title="Open the app on your phone to set this up" />;
 
   return (
     <View style={{ flex: 1, backgroundColor: t.c.bg }}>
@@ -67,7 +67,7 @@ export default function Teach() {
       <View style={{ backgroundColor: t.c.surface, borderBottomWidth: 1, borderBottomColor: t.c.border, maxHeight: t.height * 0.34 }}>
         <ScrollView contentContainerStyle={{ padding: t.s(12), gap: t.s(6) }}>
           <Text style={{ color: t.c.textMuted, fontSize: t.f(12.5), lineHeight: t.f(17) }}>
-            Do these once on Flackle below. Fog records which requests Flackle makes (field names only, never what you write) so it can do the same natively. {doneCount}/4 done.
+            Do these once on Flackle below. The app records which requests Flackle makes (field names only, never what you write) so it can do the same natively. {doneCount}/4 done.
           </Text>
           {steps.map((s) => (
             <View key={s.title} style={{ flexDirection: "row", alignItems: "center", gap: t.s(10) }}>

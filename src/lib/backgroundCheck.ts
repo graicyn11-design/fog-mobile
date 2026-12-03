@@ -1,4 +1,4 @@
-// Checks for new DMs while Fog is closed. The phone decides when this runs: on Android about
+// Checks for new DMs while the app is closed. The phone decides when this runs: on Android about
 // every 15 minutes at best, on iOS when the system finds a good moment (often less often).
 // Defined at module scope, as the task manager requires.
 
@@ -13,13 +13,13 @@ import { Rest } from "./flackle/rest";
 import { loadSession } from "./flackle/session";
 import { CHANNEL_ID, SEEN_KEY } from "./notify";
 
-export const BACKGROUND_TASK = "fog-check-messages";
+export const BACKGROUND_TASK = "flackle-check-messages";
 
 if (Platform.OS !== "web") {
   TaskManager.defineTask(BACKGROUND_TASK, async () => {
     try {
-      if ((await AsyncStorage.getItem("fog.mode.v1")) !== "live") return BackgroundTask.BackgroundTaskResult.Success;
-      const settings = JSON.parse((await AsyncStorage.getItem("fog.settings.v1")) || "{}")?.state ?? {};
+      if ((await AsyncStorage.getItem("flackle.mode.v1")) !== "live") return BackgroundTask.BackgroundTaskResult.Success;
+      const settings = JSON.parse((await AsyncStorage.getItem("flackle.settings.v1")) || "{}")?.state ?? {};
       if (settings.notifications === false) return BackgroundTask.BackgroundTaskResult.Success;
       const session = await loadSession();
       if (!session) return BackgroundTask.BackgroundTaskResult.Success;

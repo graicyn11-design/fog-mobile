@@ -75,8 +75,7 @@ export default function RootLayout() {
         <Stack.Screen name="channel/[serverId]/[channelId]" options={{ title: "" }} />
         <Stack.Screen name="dm/[id]" options={{ title: "" }} />
         <Stack.Screen name="diagnostics" options={{ title: "Diagnostics" }} />
-        <Stack.Screen name="message-log" options={{ title: "Message log" }} />
-        <Stack.Screen name="teach" options={{ title: "Teach Fog", presentation: "modal" }} />
+        <Stack.Screen name="teach" options={{ title: "Set up features", presentation: "modal" }} />
         <Stack.Screen name="voice/[serverId]/[channelId]" options={{ title: "Voice" }} />
       </Stack>
       <VoiceHost />

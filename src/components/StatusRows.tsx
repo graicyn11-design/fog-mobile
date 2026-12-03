@@ -4,7 +4,6 @@ import { Animated, Pressable, Text, View } from "react-native";
 
 import { useAuth } from "../lib/auth";
 import type { ScopeKey } from "../lib/flackle/types";
-import { useSettings } from "../lib/settings";
 import { useChat } from "../lib/store";
 import { useTheme } from "../lib/theme/useTheme";
 import { Icon } from "./ui";
@@ -33,7 +32,6 @@ function Dots({ color }: { color: string }) {
 
 export function TypingRow({ scopeKey }: { scopeKey: ScopeKey }) {
   const t = useTheme();
-  const hide = useSettings((s) => s.hideTyping);
   const typing = useChat((s) => s.typing[scopeKey]);
   const [now, setNow] = useState(Date.now());
   const names = Object.values(typing ?? {}).filter((u) => u.until > now).map((u) => u.name);
@@ -45,7 +43,7 @@ export function TypingRow({ scopeKey }: { scopeKey: ScopeKey }) {
     return () => clearInterval(id);
   }, [names.length]);
 
-  if (hide || !names.length) return null;
+  if (!names.length) return null;
   const label = names.length === 1 ? `${names[0]} is typing` : names.length === 2 ? `${names[0]} and ${names[1]} are typing` : "Several people are typing";
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: t.s(8), paddingHorizontal: t.s(16), paddingVertical: t.s(4), backgroundColor: t.c.bg }}>

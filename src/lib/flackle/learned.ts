@@ -1,5 +1,5 @@
-// What Fog has learned about Flackle's less-documented features by watching flackle.com
-// (Teach Fog, and sign-in). Only shapes are kept: field names and kinds, never content.
+// What the app has learned about Flackle's less-documented features by watching flackle.com
+// (feature setup, and sign-in). Only shapes are kept: field names and kinds, never content.
 // Each resolver below turns those observations into a concrete protocol, falling back to
 // sensible defaults that follow Flackle's naming style (send_message / send_channel_message).
 
@@ -33,7 +33,7 @@ export interface Learned {
   voicePage?: string;
 }
 
-const KEY = "fog.learned.v1";
+const KEY = "flackle.learned.v1";
 const empty = (): Learned => ({ calls: [], frames: [], sockets: [], rtcSeen: false });
 
 interface LearnedStore extends Learned {
@@ -202,10 +202,10 @@ export function uploadProtocol(): UploadProtocol {
 
 // ---------- voice ----------
 
-/** Page path for a voice channel, if Teach Fog saw one connect (ids filled server, channel). */
+/** Page path for a voice channel, if setup saw one connect (ids filled server, channel). */
 export const voicePageTemplate = () => useLearned.getState().voicePage;
 
-/** A short human summary of what has been learned, for Diagnostics and Teach Fog. */
+/** A short human summary of what has been learned, for Diagnostics and setup. */
 export function learnedSummary() {
   const r = reactionProtocol();
   const u = uploadProtocol();

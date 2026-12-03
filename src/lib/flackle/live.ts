@@ -22,7 +22,7 @@ import {
   type User,
 } from "./types";
 
-const UPLOAD_PATH_KEY = "fog.uploadPath.v1";
+const UPLOAD_PATH_KEY = "flackle.uploadPath.v1";
 const scopeIds = (scope: Scope) => (scope.kind === "dm" ? [scope.conversationId] : [scope.serverId, scope.channelId]);
 const scopeFields = (scope: Scope) =>
   scope.kind === "dm" ? { conversation_id: scope.conversationId } : { server_id: scope.serverId, channel_id: scope.channelId };

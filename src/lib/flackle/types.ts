@@ -100,10 +100,6 @@ export interface Message {
   pending?: boolean;
   failed?: boolean;
   failReason?: string;
-  /** Deleted on the server but kept on screen by the message logger. */
-  deletedKept?: boolean;
-  /** Older versions of the text, oldest first (message logger). */
-  editHistory?: string[];
 }
 
 /**

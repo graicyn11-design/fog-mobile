@@ -1,7 +1,7 @@
 // Notifications.
-//  - While Fog is open: a banner inside the app for chats you're not looking at.
-//  - While Fog is in the background and still connected: a system notification.
-//  - While Fog is closed: a background check every ~15 minutes (backgroundCheck.ts), and real
+//  - While the app is open: a banner inside the app for chats you're not looking at.
+//  - While the app is in the background and still connected: a system notification.
+//  - While the app is closed: a background check every ~15 minutes (backgroundCheck.ts), and real
 //    push if Flackle's server supports it (registerPush, and docs/PUSH.md for Flackle's owners).
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -18,7 +18,7 @@ import { useSettings } from "./settings";
 import { tapIncoming, useChat } from "./store";
 
 export const CHANNEL_ID = "messages";
-export const SEEN_KEY = "fog.bg.lastSeen.v1";
+export const SEEN_KEY = "flackle.bg.lastSeen.v1";
 const PUSH_PATHS = ["/api/push/register", "/api/push/subscribe", "/api/devices", "/api/notifications/devices", "/api/users/me/devices"];
 
 // ---------- in-app banner ----------
@@ -177,7 +177,7 @@ export async function registerPush(rest: Rest): Promise<void> {
   } catch (e) {
     return set({ push: `no push token (${e instanceof Error ? e.message : "error"})` });
   }
-  const body = JSON.stringify({ token, platform: Platform.OS, provider: "expo", app: "fog" });
+  const body = JSON.stringify({ token, platform: Platform.OS, provider: "expo", app: "flackle-mobile" });
   for (const path of PUSH_PATHS) {
     try {
       await rest.request(path, { method: "POST", body });

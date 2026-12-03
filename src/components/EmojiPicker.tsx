@@ -19,7 +19,7 @@ const CATEGORIES: [string, string][] = [
   ["Symbols", "✅ ☑️ ✔️ ❌ ❎ ➕ ➖ ❓ ❗ ‼️ ⁉️ 💤 🆗 🆒 🆕 🆙 🔝 ⚠️ 🚫 ⛔ 🔴 🟠 🟡 🟢 🔵 🟣 ⚫ ⚪ 🔺 🔻 ▶️ ⏸️ 🔁 💬 💭 🗨️ 👁️‍🗨️"],
 ];
 
-const RECENT_KEY = "fog.recentEmoji.v1";
+const RECENT_KEY = "flackle.recentEmoji.v1";
 
 export async function rememberEmoji(e: string) {
   try {

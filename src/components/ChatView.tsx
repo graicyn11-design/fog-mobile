@@ -65,7 +65,7 @@ export function ChatView({ scope, title, startLabel, atScreenBottom = true }: { 
       const m = messages[i];
       const prev = messages[i - 1];
       const dayBreak = !prev || !isSameDay(prev.createdAt, m.createdAt);
-      const groupStart = dayBreak || !prev || prev.author.id !== m.author.id || m.createdAt - prev.createdAt > GROUP_GAP || !!m.replyTo || !!prev.deletedKept !== !!m.deletedKept;
+      const groupStart = dayBreak || !prev || prev.author.id !== m.author.id || m.createdAt - prev.createdAt > GROUP_GAP || !!m.replyTo;
       const mentionsMe = !!myName && m.author.username !== myName && new RegExp(`@${myName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(m.content);
       out.push({ m, flags: { groupStart, dayBreak, mentionsMe } });
     }
@@ -108,11 +108,11 @@ export function ChatView({ scope, title, startLabel, atScreenBottom = true }: { 
       actions.push({ label: "Try again", icon: "refresh", onPress: () => retry(m) });
       actions.push({ label: "Discard", icon: "trash-outline", danger: true, onPress: () => discard(m) });
     } else {
-      if (!isPendingId(m.id) && !m.deletedKept) actions.push({ label: "Reply", icon: "return-up-forward", onPress: () => setMode({ kind: "reply", target: m }) });
-      if (isMine(m) && !isPendingId(m.id) && !m.deletedKept) actions.push({ label: "Edit", icon: "create-outline", onPress: () => setMode({ kind: "edit", target: m }) });
+      if (!isPendingId(m.id)) actions.push({ label: "Reply", icon: "return-up-forward", onPress: () => setMode({ kind: "reply", target: m }) });
+      if (isMine(m) && !isPendingId(m.id)) actions.push({ label: "Edit", icon: "create-outline", onPress: () => setMode({ kind: "edit", target: m }) });
       if (m.content) actions.push({ label: "Copy text", icon: "copy-outline", onPress: () => Clipboard.setStringAsync(m.content).then(() => toast("Copied text")) });
       if (!isPendingId(m.id)) actions.push({ label: "Copy message ID", icon: "finger-print-outline", onPress: () => Clipboard.setStringAsync(m.id).then(() => toast("Copied ID")) });
-      if (isMine(m) && !m.deletedKept) actions.push({ label: "Delete", icon: "trash-outline", danger: true, onPress: () => doDelete(m) });
+      if (isMine(m)) actions.push({ label: "Delete", icon: "trash-outline", danger: true, onPress: () => doDelete(m) });
     }
   }
 
@@ -186,7 +186,7 @@ export function ChatView({ scope, title, startLabel, atScreenBottom = true }: { 
         header={
           menuFor ? (
             <View style={{ gap: t.s(10) }}>
-              {!menuFor.failed && !isPendingId(menuFor.id) && !menuFor.deletedKept ? (
+              {!menuFor.failed && !isPendingId(menuFor.id) ? (
                 <View style={{ flexDirection: "row", justifyContent: "space-between", gap: t.s(6) }}>
                   {QUICK.map((e) => {
                     const mine = !!menuFor.reactions?.find((r) => r.emoji === e)?.me;

@@ -17,7 +17,7 @@ import { useChat } from "./store";
 import { useVoice } from "./voice";
 
 type Mode = "live" | "demo" | null;
-const MODE_KEY = "fog.mode.v1";
+const MODE_KEY = "flackle.mode.v1";
 
 interface Auth {
   ready: boolean;

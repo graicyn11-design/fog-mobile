@@ -1,31 +1,31 @@
 {
   "expo": {
-    "name": "Fog",
-    "slug": "fog-mobile",
-    "version": "1.1.0",
-    "scheme": "fog",
+    "name": "Flackle",
+    "slug": "flackle-mobile",
+    "version": "1.2.0",
+    "scheme": "flackle",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
-    "backgroundColor": "#0b0c0f",
+    "backgroundColor": "#111115",
     "splash": {
       "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
-      "backgroundColor": "#0b0c0f"
+      "backgroundColor": "#111115"
     },
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "app.fog.mobile",
+      "bundleIdentifier": "com.flackle.mobile",
       "infoPlist": {
-        "NSMicrophoneUsageDescription": "Fog uses the microphone so you can talk in Flackle voice channels.",
+        "NSMicrophoneUsageDescription": "Flackle uses the microphone so you can talk in voice channels.",
         "UIBackgroundModes": ["audio"]
       }
     },
     "android": {
-      "package": "app.fog.mobile",
+      "package": "com.flackle.mobile",
       "permissions": ["RECORD_AUDIO", "MODIFY_AUDIO_SETTINGS", "POST_NOTIFICATIONS"],
       "adaptiveIcon": {
-        "backgroundColor": "#0b0c0f",
+        "backgroundColor": "#111115",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -42,19 +42,28 @@
       "expo-image",
       "expo-background-task",
       [
+        "expo-build-properties",
+        {
+          "android": {
+            "enableMinifyInReleaseBuilds": false,
+            "enableShrinkResourcesInReleaseBuilds": false
+          }
+        }
+      ],
+      [
         "expo-notifications",
         {
           "icon": "./assets/notification-icon.png",
-          "color": "#8ea2ff",
+          "color": "#f83c3c",
           "defaultChannel": "messages"
         }
       ],
       [
         "expo-image-picker",
         {
-          "photosPermission": "Fog opens your photos so you can send pictures in Flackle.",
-          "cameraPermission": "Fog uses the camera so you can send photos in Flackle.",
-          "microphonePermission": "Fog uses the microphone so you can talk in Flackle voice channels."
+          "photosPermission": "Flackle opens your photos so you can send pictures.",
+          "cameraPermission": "Flackle uses the camera so you can send photos.",
+          "microphonePermission": "Flackle uses the microphone so you can talk in voice channels."
         }
       ]
     ]

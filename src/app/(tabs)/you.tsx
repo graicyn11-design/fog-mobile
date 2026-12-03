@@ -212,10 +212,6 @@ export default function YouTab() {
 
         <Section title="Chat">
           <Toggle k="enterSends" icon="return-down-back-outline" label="Return key sends" note="Off: Return adds a new line and you tap the arrow to send." />
-          <Toggle k="silentTyping" icon="eye-off-outline" label="Silent typing" note="Others won't see that you're typing." />
-          <Toggle k="hideTyping" icon="ellipsis-horizontal" label="Hide typing indicator" note="Don't show when others are typing." />
-          <Toggle k="clearUrls" icon="link-outline" label="Clean links" note="Remove tracking junk (utm_, fbclid, si=…) from links you send." />
-          <Toggle k="blurImages" icon="image-outline" label="Blur images until tapped" />
           <Toggle k="confirmDelete" icon="alert-circle-outline" label="Confirm before deleting" />
           <Toggle k="haptics" icon="phone-portrait-outline" label="Haptics" />
         </Section>
@@ -232,20 +228,14 @@ export default function YouTab() {
                 onChange={(v) => setSetting("notifyServers", v as "all" | "mentions" | "none")}
               />
               <Toggle k="notifyPreview" icon="text-outline" label="Show message text" note="Off: notifications only say 'New message'." />
-              <Toggle k="inAppBanners" icon="albums-outline" label="Banners while using Fog" />
+              <Toggle k="inAppBanners" icon="albums-outline" label="Banners while using the app" />
             </>
           ) : null}
         </Section>
 
-        <Section title="Message logger">
-          <Toggle k="keepDeleted" icon="archive-outline" label="Keep deleted messages" note="Other people's deleted messages stay on your screen, marked as deleted." />
-          <Toggle k="showEditHistory" icon="git-compare-outline" label="Show edit history" note="See what edited messages said before." />
-          <Row icon="list-outline" label="Open message log" onPress={() => router.push("/message-log")} />
-        </Section>
-
         <Section title="Account">
           {mode === "live" ? (
-            <Row icon="school-outline" label="Teach Fog" note="React, upload and join voice once on flackle.com so Fog learns exactly how Flackle does them." onPress={() => router.push("/teach")} />
+            <Row icon="construct-outline" label="Set up reactions, uploads & voice" note="Do each once on flackle.com so the app matches Flackle exactly." onPress={() => router.push("/teach")} />
           ) : null}
           {mode === "live" ? <Row icon="pulse-outline" label="Diagnostics" note="Connection, discovered endpoints and recent events." onPress={() => router.push("/diagnostics")} /> : null}
           <Row icon="refresh-outline" label="Reset settings" onPress={reset} />
@@ -259,7 +249,7 @@ export default function YouTab() {
         ) : null}
 
         <Text style={{ color: t.c.textFaint, fontSize: t.f(12), textAlign: "center", marginTop: t.s(28), paddingHorizontal: t.s(24), lineHeight: t.f(17) }}>
-          Fog 1.1 · A mobile client for Flackle, built with permission from Flackle's owners. Your session and settings stay on this device.
+          Flackle for mobile · version 1.2. Your session and settings stay on this device.
         </Text>
       </View>
     </ScrollView>

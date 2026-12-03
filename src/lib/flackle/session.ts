@@ -35,7 +35,7 @@ export const emptySession = (): Session => ({
   apiPaths: [],
 });
 
-const KEY = "fog.session.v1";
+const KEY = "flackle.session.v1";
 const useSecure = Platform.OS === "ios" || Platform.OS === "android";
 
 export async function loadSession(): Promise<Session | null> {
@@ -82,10 +82,10 @@ export type CaptureEvent =
  */
 export const CAPTURE_SCRIPT = `
 (function () {
-  if (window.__fogCapture) return;
-  window.__fogCapture = true;
+  if (window.__appCapture) return;
+  window.__appCapture = true;
   var post = function (kind, data) {
-    try { window.ReactNativeWebView.postMessage(JSON.stringify({ fog: 1, kind: kind, data: data })); } catch (e) {}
+    try { window.ReactNativeWebView.postMessage(JSON.stringify({ appCapture: 1, kind: kind, data: data })); } catch (e) {}
   };
   var AUTH_HEADER = /^(authorization|x-[\\w-]*(token|auth|session|csrf)[\\w-]*)$/i;
   var API = /\\/api\\//;
@@ -146,13 +146,13 @@ export const CAPTURE_SCRIPT = `
   };
 
   var open = XMLHttpRequest.prototype.open, setH = XMLHttpRequest.prototype.setRequestHeader, xsend = XMLHttpRequest.prototype.send;
-  XMLHttpRequest.prototype.open = function (m, u) { this.__fog = { method: String(m).toUpperCase(), url: String(u), headers: {} }; return open.apply(this, arguments); };
+  XMLHttpRequest.prototype.open = function (m, u) { this.__appReq = { method: String(m).toUpperCase(), url: String(u), headers: {} }; return open.apply(this, arguments); };
   XMLHttpRequest.prototype.setRequestHeader = function (k, v) {
-    if (this.__fog) { if (AUTH_HEADER.test(k)) this.__fog.headers[k] = v; if (/^content-type$/i.test(k)) this.__fog.contentType = v; }
+    if (this.__appReq) { if (AUTH_HEADER.test(k)) this.__appReq.headers[k] = v; if (/^content-type$/i.test(k)) this.__appReq.contentType = v; }
     return setH.apply(this, arguments);
   };
   XMLHttpRequest.prototype.send = function (b) {
-    var r = this.__fog, xhr = this;
+    var r = this.__appReq, xhr = this;
     if (r) {
       if (r.method !== "GET") r.body = bodyShape(b);
       if (typeof FormData !== "undefined" && b instanceof FormData) r.contentType = "multipart/form-data";

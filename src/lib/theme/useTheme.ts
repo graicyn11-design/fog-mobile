@@ -33,7 +33,7 @@ export function useTheme(): Theme {
 
   return useMemo(() => {
     const id = followSystem && scheme === "light" ? lightTheme : themeId;
-    const c = themes[id] ?? themes.fog;
+    const c = themes[id] ?? themes.dark;
     // 390pt is a typical phone width. Small phones shrink a little, big ones grow a little,
     // tablets stay at 1:1 and use the extra room for a split layout instead.
     const shortSide = Math.min(width, height);

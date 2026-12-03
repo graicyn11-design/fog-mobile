@@ -1,4 +1,4 @@
-// App settings, saved on the device. Several are native versions of Fog Client plugins.
+// App settings, saved on the device.
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { create } from "zustand";
@@ -8,21 +8,15 @@ import type { ThemeId } from "./theme/themes";
 
 export interface Settings {
   theme: ThemeId;
-  followSystem: boolean; // use a light theme when the phone is in light mode
+  followSystem: boolean; // use the light theme when the phone is in light mode
   lightTheme: ThemeId;
   textSize: number; // message text, in points before screen scaling
-  compact: boolean; // Fog "Compact Mode"
-  clock24: boolean; // Fog "24-hour Timestamps"
+  compact: boolean;
+  clock24: boolean;
   showAvatars: boolean;
-  silentTyping: boolean; // Fog "Silent Typing"
-  hideTyping: boolean; // Fog "Hide Typing Indicator"
-  keepDeleted: boolean; // Fog "Message Logger"
-  showEditHistory: boolean; // Fog "Message Logger" edit history
-  clearUrls: boolean; // Fog "Clear URLs"
-  confirmDelete: boolean; // Fog "Confirm Destructive Clicks"
+  confirmDelete: boolean;
   enterSends: boolean;
   haptics: boolean;
-  blurImages: boolean; // Fog "Blur Images"
   notifications: boolean;
   notifyServers: "all" | "mentions" | "none";
   notifyPreview: boolean; // show message text in notifications
@@ -30,22 +24,16 @@ export interface Settings {
 }
 
 export const defaultSettings: Settings = {
-  theme: "fog",
-  followSystem: false,
-  lightTheme: "arctic",
+  theme: "dark",
+  followSystem: true,
+  lightTheme: "light",
   textSize: 15,
   compact: false,
   clock24: false,
   showAvatars: true,
-  silentTyping: false,
-  hideTyping: false,
-  keepDeleted: true,
-  showEditHistory: true,
-  clearUrls: true,
   confirmDelete: true,
   enterSends: false,
   haptics: true,
-  blurImages: false,
   notifications: true,
   notifyServers: "mentions",
   notifyPreview: true,
@@ -64,6 +52,6 @@ export const useSettings = create<SettingsStore>()(
       set: (key, value) => set({ [key]: value } as Partial<Settings>),
       reset: () => set(defaultSettings),
     }),
-    { name: "fog.settings.v1", storage: createJSONStorage(() => AsyncStorage), version: 1 }
+    { name: "flackle.settings.v1", storage: createJSONStorage(() => AsyncStorage), version: 1 }
   )
 );

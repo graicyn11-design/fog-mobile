@@ -32,7 +32,7 @@ export function tokenize(src: string): Token[] {
   return out;
 }
 
-/** Messages made only of emoji (up to 6) are shown large, like Fog's Jumbo Emoji plugin. */
+/** Messages made only of emoji (up to 6) are shown large. */
 export const isJumboEmoji = (s: string) => {
   const t = s.trim();
   if (!t || t.length > 48) return false;
