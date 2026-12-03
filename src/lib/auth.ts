@@ -11,6 +11,7 @@ import { useLearned } from "./flackle/learned";
 import { LiveBackend } from "./flackle/live";
 import { Rest } from "./flackle/rest";
 import { clearPendingSignIn, clearSession, loadPendingSignIn, loadSession, saveSession, type Session } from "./flackle/session";
+import { setKeepAlive } from "./keepAlive";
 import { ensurePermission, initNotifications, registerPush } from "./notify";
 import { useSettings } from "./settings";
 import { useChat } from "./store";
@@ -87,6 +88,7 @@ export const useAuth = create<Auth>()((set, get) => {
     async signOut() {
       useVoice.getState().leave();
       useChat.getState().stop();
+      setKeepAlive(false);
       await setBackgroundCheck(false);
       if (Platform.OS !== "web") Notifications.setBadgeCountAsync(0).catch(() => {});
       await clearSession().catch(() => {});
@@ -95,10 +97,14 @@ export const useAuth = create<Auth>()((set, get) => {
     },
 
     async setupNotifications() {
-      if (get().mode !== "live") return;
-      if (!useSettings.getState().notifications) return setBackgroundCheck(false);
+      if (get().mode !== "live") return setKeepAlive(false);
+      if (!useSettings.getState().notifications) {
+        setKeepAlive(false);
+        return setBackgroundCheck(false);
+      }
       const ok = await ensurePermission().catch(() => false);
-      if (!ok) return;
+      if (!ok) return setKeepAlive(false);
+      setKeepAlive(true);
       await setBackgroundCheck(true);
       const b = useChat.getState().backend;
       if (b?.kind === "live") registerPush((b as LiveBackend).rest).catch(() => {});

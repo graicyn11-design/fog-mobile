@@ -1,0 +1,88 @@
+// "Stay connected in the background" (Android).
+//
+// Android freezes apps soon after they leave the screen, which cuts Flackle's live connection, so
+// messages wouldn't notify until the 15-minute background check. The KeepAlive native module
+// (modules/keep-alive) runs a foreground service with a quiet "Connected" notification, which
+// keeps the app awake enough for the connection to stay up, plus a headless JS task so React
+// Native keeps its timers (heartbeat, reconnects) running while the app isn't on screen.
+//
+// Android only lets an app start this while it's on screen, so it's (re)started whenever the
+// app comes to the front.
+
+import { requireOptionalNativeModule } from "expo";
+import { AppRegistry, AppState, Platform } from "react-native";
+import { create } from "zustand";
+
+import { useSettings } from "./settings";
+
+interface KeepAliveModule {
+  start(title: string, text: string): boolean;
+  stop(): boolean;
+  isRunning(): boolean;
+}
+
+const native = Platform.OS === "android" ? requireOptionalNativeModule<KeepAliveModule>("KeepAlive") : null;
+const TASK = "FlackleKeepAlive";
+
+/** Whether this build can stay connected in the background. */
+export const keepAliveSupported = !!native;
+
+export const useKeepAlive = create<{ running: boolean }>()(() => ({ running: false }));
+
+// The task lasts until stopKeepAlive(): while it runs, React Native keeps JS timers going.
+let release: (() => void) | null = null;
+if (native) {
+  AppRegistry.registerHeadlessTask(TASK, () => () =>
+    new Promise<void>((resolve) => {
+      release?.();
+      release = resolve;
+    })
+  );
+}
+
+let wanted = false;
+
+function startNow() {
+  if (!native || AppState.currentState !== "active") return;
+  try {
+    const ok = native.start("Flackle", "Connected · new messages arrive right away");
+    useKeepAlive.setState({ running: ok && native.isRunning() });
+  } catch {
+    useKeepAlive.setState({ running: false });
+  }
+}
+
+function stopNow() {
+  if (!native) return;
+  try {
+    native.stop();
+  } catch {}
+  const r = release;
+  release = null;
+  r?.();
+  useKeepAlive.setState({ running: false });
+}
+
+let appStateSub: { remove(): void } | null = null;
+
+/**
+ * Turns the background connection on or off. On means: signed in to Flackle, notifications on,
+ * and "Stay connected in the background" on.
+ */
+export function setKeepAlive(on: boolean) {
+  if (!native) return;
+  const s = useSettings.getState();
+  on = on && s.notifications && s.stayConnected;
+  wanted = on;
+  if (!on) {
+    appStateSub?.remove();
+    appStateSub = null;
+    return stopNow();
+  }
+  if (!appStateSub) {
+    appStateSub = AppState.addEventListener("change", (st) => {
+      if (st === "active" && wanted) startNow();
+    });
+  }
+  startNow();
+}

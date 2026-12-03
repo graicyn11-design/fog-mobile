@@ -36,6 +36,17 @@ export interface Conversation {
   lastMessageId?: Id;
   lastMessagePreview?: string;
   lastActivity?: number;
+  /** Unread messages according to Flackle (0 when it leaves the count out). */
+  unreadCount?: number;
+  muted?: boolean;
+}
+
+/** Unread state of one server channel, from Flackle. */
+export interface ChannelUnread {
+  serverId: Id;
+  channelId: Id;
+  unread: number;
+  mentions: number;
 }
 
 export interface Attachment {
@@ -207,6 +218,10 @@ export interface Backend {
   edit(scope: Scope, messageId: Id, content: string): void;
   remove(scope: Scope, messageId: Id): void;
   typing(scope: Scope, on: boolean): void;
+  /** Tells Flackle everything up to messageId has been read, so other devices clear it too. */
+  markRead(scope: Scope, messageId: Id): void;
+  /** Server channels with unread messages or mentions. */
+  unreadChannels(): Promise<ChannelUnread[]>;
   react(scope: Scope, messageId: Id, emoji: string, on: boolean): Promise<void>;
   upload(scope: Scope, file: LocalFile, onProgress: (p: number) => void): Promise<Uploaded>;
   /** Trending GIFs for an empty query, otherwise a search. */

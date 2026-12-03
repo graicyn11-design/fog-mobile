@@ -13,6 +13,7 @@ import {
   scopeKey,
   type Backend,
   type Channel,
+  type ChannelUnread,
   type ConnectionState,
   type Frame,
   type Gif,
@@ -132,6 +133,23 @@ export class LiveBackend implements Backend {
   typing(scope: Scope, on: boolean) {
     const type = scope.kind === "dm" ? (on ? frames.typingStart : frames.typingStop) : on ? frames.channelTypingStart : frames.channelTypingStop;
     this.gateway?.send({ type, payload: scopeFields(scope) });
+  }
+
+  markRead(scope: Scope, messageId: Id) {
+    const type = scope.kind === "dm" ? frames.markReadDm : frames.markReadChannel;
+    this.gateway?.send({ type, payload: { ...scopeFields(scope), message_id: messageId } });
+  }
+
+  async unreadChannels(): Promise<ChannelUnread[]> {
+    const json = await this.rest.request(paths.unreadSummary);
+    return listFrom(json, "channels", "unread_channels")
+      .filter((c) => c?.server_id != null && c?.channel_id != null)
+      .map((c) => ({
+        serverId: String(c.server_id),
+        channelId: String(c.channel_id),
+        unread: Number(c.unread_count ?? 0) || 0,
+        mentions: Number(c.mention_count ?? 0) || 0,
+      }));
   }
 
   async react(scope: Scope, messageId: Id, emoji: string, on: boolean) {

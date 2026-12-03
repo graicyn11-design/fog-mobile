@@ -91,6 +91,9 @@ export function toConversation(c: J, meId?: string): Conversation {
     lastMessageId: first(str(c.last_message_id), str(last?.id)),
     lastMessagePreview: first(str(last?.content), str(c.last_message_content)),
     lastActivity: first(toTime(c.last_message_at), toTime(c.updated_at), toTime(last?.created_at), toTime(c.created_at)),
+    // Flackle leaves unread_count out when it's 0.
+    unreadCount: Number(first(c.unread_count, c.unreadCount) ?? 0) || 0,
+    muted: c.is_muted === true || c.muted === true,
   };
 }
 

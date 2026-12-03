@@ -42,6 +42,8 @@ export class Gateway implements Transport {
   private beat: ReturnType<typeof setTimeout> | null = null;
   private beatDeadline: ReturnType<typeof setTimeout> | null = null;
   private lastPong = 0;
+  /** When anything last arrived on the socket. */
+  private lastHeard = 0;
   private queue: string[] = [];
   private stopped = true;
   private opening = false;
@@ -116,8 +118,10 @@ export class Gateway implements Transport {
     this.awaySince = 0;
     // Phones pause sockets in the background, and one can look open while it's actually dead.
     // After more than a few seconds away, open a fresh one right away instead of waiting for the
-    // heartbeat to notice.
-    if (!this.ws || this.ws.readyState > WebSocket.OPEN || away > 10_000) {
+    // heartbeat to notice, unless it kept working the whole time ("Stay connected in the
+    // background"), which the heartbeat shows.
+    const heardRecently = this.isOpen && Date.now() - this.lastHeard < HEARTBEAT_MS + HEARTBEAT_TIMEOUT_MS;
+    if (!this.ws || this.ws.readyState > WebSocket.OPEN || (away > 10_000 && !heardRecently)) {
       this.attempts = 0;
       this.reconnectNow();
     } else if (this.isOpen) this.ping();
@@ -202,6 +206,7 @@ export class Gateway implements Transport {
 
     ws.onmessage = (ev: MessageEvent) => {
       if (this.ws !== ws || typeof ev.data !== "string") return;
+      this.lastHeard = Date.now();
       for (const f of parseFrames(ev.data)) {
         if (f.type === "pong") {
           this.lastPong = Date.now();

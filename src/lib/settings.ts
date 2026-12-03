@@ -21,6 +21,8 @@ export interface Settings {
   notifyServers: "all" | "mentions" | "none";
   notifyPreview: boolean; // show message text in notifications
   inAppBanners: boolean;
+  /** Android: keep the connection open in the background for instant notifications. */
+  stayConnected: boolean;
 }
 
 export const defaultSettings: Settings = {
@@ -38,6 +40,7 @@ export const defaultSettings: Settings = {
   notifyServers: "mentions",
   notifyPreview: true,
   inAppBanners: true,
+  stayConnected: true,
 };
 
 interface SettingsStore extends Settings {

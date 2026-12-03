@@ -12,6 +12,7 @@ export default function TabsLayout() {
   const insets = useSafeAreaInsets();
   const mode = useAuth((s) => s.mode);
   const dmUnread = useChat((s) => Object.entries(s.unread).reduce((n, [k, v]) => (k.startsWith("d:") ? n + v : n), 0));
+  const pings = useChat((s) => Object.values(s.mentions).reduce((n, v) => n + v, 0));
 
   if (!mode) return <Redirect href="/welcome" />;
 
@@ -36,7 +37,12 @@ export default function TabsLayout() {
     >
       <Tabs.Screen
         name="index"
-        options={{ title: "Servers", tabBarIcon: ({ color, focused }) => <Icon name={focused ? "planet" : "planet-outline"} size={24} color={color as string} /> }}
+        options={{
+          title: "Servers",
+          tabBarBadge: pings ? (pings > 99 ? "99+" : pings) : undefined,
+          tabBarBadgeStyle: { backgroundColor: t.c.danger, color: "#fff" },
+          tabBarIcon: ({ color, focused }) => <Icon name={focused ? "planet" : "planet-outline"} size={24} color={color as string} />,
+        }}
       />
       <Tabs.Screen
         name="messages"

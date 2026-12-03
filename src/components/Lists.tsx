@@ -18,6 +18,7 @@ export function ServerRail() {
   const selected = useChat((s) => s.selectedServerId);
   const select = useChat((s) => s.selectServer);
   const unread = useChat((s) => s.unread);
+  const mentions = useChat((s) => s.mentions);
   const size = 48;
   return (
     <ScrollView
@@ -27,9 +28,11 @@ export function ServerRail() {
     >
       {servers.map((s) => {
         const active = s.id === selected;
+        // Like Discord: a small pill for unread, a red number only for pings.
         const n = serverUnread(unread, s.id);
+        const pings = serverUnread(mentions, s.id);
         return (
-          <Pressable key={s.id} onPress={() => select(s.id)} accessibilityRole="button" accessibilityLabel={s.name} accessibilityState={{ selected: active }}>
+          <Pressable key={s.id} onPress={() => select(s.id)} accessibilityRole="button" accessibilityLabel={`${s.name}${pings ? `, ${pings} ${pings === 1 ? "mention" : "mentions"}` : n ? ", unread messages" : ""}`} accessibilityState={{ selected: active }}>
             <View style={{ flexDirection: "row", alignItems: "center" }}>
               <View
                 style={{
@@ -40,9 +43,9 @@ export function ServerRail() {
               <View style={{ borderRadius: t.s(16), borderWidth: 2, borderColor: active ? t.c.accent : "transparent", padding: 2 }}>
                 <Avatar name={s.name} url={s.iconUrl} size={size - 6} square />
               </View>
-              {n ? (
+              {pings ? (
                 <View style={{ position: "absolute", right: -t.s(4), bottom: -t.s(2) }}>
-                  <Badge count={n} />
+                  <Badge count={pings} />
                 </View>
               ) : null}
             </View>
@@ -62,6 +65,7 @@ export function ChannelList({ onOpen, activeChannelId }: { onOpen: (c: Channel) 
   const status = useChat((s) => (serverId ? s.channelsStatus[serverId] : undefined));
   const load = useChat((s) => s.loadChannels);
   const unread = useChat((s) => s.unread);
+  const mentions = useChat((s) => s.mentions);
   const serversStatus = useChat((s) => s.serversStatus);
   const serversError = useChat((s) => s.serversError);
   const loadServers = useChat((s) => s.loadServers);
@@ -121,6 +125,7 @@ export function ChannelList({ onOpen, activeChannelId }: { onOpen: (c: Channel) 
           }
           renderItem={({ item }) => {
             const n = unread[`c:${item.serverId}:${item.id}`] ?? 0;
+            const pings = mentions[`c:${item.serverId}:${item.id}`] ?? 0;
             const active = item.id === activeChannelId;
             const voice = item.kind === "voice";
             const inCall = voice ? Object.values(voiceStates[item.id] ?? {}) : [];
@@ -133,14 +138,14 @@ export function ChannelList({ onOpen, activeChannelId }: { onOpen: (c: Channel) 
                   minHeight: t.s(44), borderRadius: t.s(10), backgroundColor: active ? t.c.surfaceAlt : pressed ? t.c.surfaceAlt : "transparent",
                 })}
                 accessibilityRole="button"
-                accessibilityLabel={`${voice ? "Voice channel" : "Channel"} ${item.name}`}
+                accessibilityLabel={`${voice ? "Voice channel" : "Channel"} ${item.name}${pings ? `, ${pings} ${pings === 1 ? "mention" : "mentions"}` : n ? ", unread" : ""}`}
               >
                 <Icon name={voice ? "volume-medium-outline" : "chatbox-outline"} size={19} color={n || active ? t.c.text : t.c.textFaint} />
                 <Text style={{ flex: 1, color: n || active ? t.c.text : t.c.textMuted, fontSize: t.f(15.5), fontWeight: n ? "700" : "500" }} numberOfLines={1}>
                   {item.name}
                 </Text>
                 {voice && myCall === item.id ? <Icon name="radio-outline" size={16} color={t.c.success} /> : null}
-                <Badge count={n} />
+                <Badge count={pings} />
               </Pressable>
               {inCall.map((p) => (
                 <View key={p.id} style={{ flexDirection: "row", alignItems: "center", gap: t.s(8), marginLeft: t.s(46), paddingVertical: t.s(3) }}>

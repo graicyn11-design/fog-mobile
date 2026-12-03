@@ -8,6 +8,7 @@ import { VoiceBar } from "../../components/Voice";
 import { useAuth } from "../../lib/auth";
 import { PLUGINS, useFog } from "../../lib/fog";
 import { setBackgroundCheck } from "../../lib/backgroundCheck";
+import { keepAliveSupported, setKeepAlive } from "../../lib/keepAlive";
 import { useSettings, type Settings } from "../../lib/settings";
 import { useChat } from "../../lib/store";
 import { fogThemes } from "../../lib/theme/fogThemes";
@@ -186,12 +187,17 @@ export default function YouTab() {
   const notifyServers = useSettings((s) => s.notifyServers);
   const setSetting = useSettings((s) => s.set);
   const setupNotifications = useAuth((s) => s.setupNotifications);
+  const stayConnected = useSettings((s) => s.stayConnected);
 
   // Switching notifications on asks for permission and starts the background check.
   useEffect(() => {
+    // (setupNotifications also starts or stops "Stay connected in the background".)
     if (notificationsOn) setupNotifications();
-    else setBackgroundCheck(false);
-  }, [notificationsOn, setupNotifications]);
+    else {
+      setBackgroundCheck(false);
+      setKeepAlive(false);
+    }
+  }, [notificationsOn, stayConnected, setupNotifications]);
 
   const leave = () => {
     const go = () => signOut().then(() => router.replace("/welcome"));
@@ -252,6 +258,14 @@ export default function YouTab() {
               />
               <Toggle k="notifyPreview" icon="text-outline" label="Show message text" note="Off: notifications only say 'New message'." />
               <Toggle k="inAppBanners" icon="albums-outline" label="Banners while using the app" />
+              {keepAliveSupported && mode === "live" ? (
+                <Toggle
+                  k="stayConnected"
+                  icon="flash-outline"
+                  label="Stay connected in the background"
+                  note="Messages notify instantly, even with the app closed. Shows a quiet 'Connected' notification, which you can hide in Android's notification settings. Off: the phone checks about every 15 minutes."
+                />
+              ) : null}
             </>
           ) : null}
         </Section>

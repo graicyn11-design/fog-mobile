@@ -9,6 +9,7 @@ import { Button } from "../components/ui";
 import { useAuth } from "../lib/auth";
 import { candidates } from "../lib/flackle/endpoints";
 import { learnedSummary, useLearned } from "../lib/flackle/learned";
+import { keepAliveSupported, useKeepAlive } from "../lib/keepAlive";
 import { useNotifyStatus } from "../lib/notify";
 import type { LiveBackend } from "../lib/flackle/live";
 import { Rest } from "../lib/flackle/rest";
@@ -23,6 +24,7 @@ export default function Diagnostics() {
   const me = useChat((s) => s.me);
   const session = useAuth((s) => s.session);
   const notify = useNotifyStatus();
+  const keepAlive = useKeepAlive((s) => s.running);
   const learnedFrames = useLearned((s) => s.frames);
   const learnedCalls = useLearned((s) => s.calls);
   const resetLearned = useLearned((s) => s.reset);
@@ -102,6 +104,7 @@ export default function Diagnostics() {
       <Block title="Notifications">
         <Line>permission: {notify.permission}</Line>
         <Line>push: {notify.push}</Line>
+        <Line>background connection: {keepAliveSupported ? (keepAlive ? "on" : "off") : "not on this phone (checks every ~15 min)"}</Line>
       </Block>
       <Block title="Recent requests">
         {report.probes.length ? report.probes.map((p, i) => <Line key={i} color={p.startsWith("200") ? t.c.success : t.c.textMuted}>{p}</Line>) : <Line color={t.c.textFaint}>none yet</Line>}

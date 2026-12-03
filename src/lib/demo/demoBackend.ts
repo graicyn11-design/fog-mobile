@@ -3,7 +3,7 @@
 // paths (acks, edits, deletes, typing) get exercised too.
 
 import { frames } from "../flackle/endpoints";
-import type { Backend, Channel, ConnectionState, Conversation, Frame, Gif, Id, InviteInfo, LocalFile, MediaRef, Message, MessagePage, Scope, Server, Uploaded, User } from "../flackle/types";
+import type { Backend, Channel, ChannelUnread, ConnectionState, Conversation, Frame, Gif, Id, InviteInfo, LocalFile, MediaRef, Message, MessagePage, Scope, Server, Uploaded, User } from "../flackle/types";
 import { DEMO_GIFS } from "./demoGifs";
 import { scopeKey } from "../flackle/types";
 
@@ -170,6 +170,13 @@ export class DemoBackend implements Backend {
     return scope.kind === "dm"
       ? { type: frames.newDm, payload: { ...raw, conversation_id: scope.conversationId } }
       : { type: frames.newChannel, payload: { channel_id: scope.channelId, server_id: scope.serverId, message: raw } };
+  }
+
+  markRead(_scope: Scope, _messageId: Id) {}
+
+  async unreadChannels(): Promise<ChannelUnread[]> {
+    // One unread channel with a mention, so the demo shows both kinds of badge.
+    return [{ serverId: "2001", channelId: "3002", unread: 2, mentions: 1 }];
   }
 
   async react(scope: Scope, messageId: Id, emoji: string, on: boolean) {

@@ -16,10 +16,15 @@ import type { Rest } from "./flackle/rest";
 import { HttpError } from "./flackle/rest";
 import { parseScope, type Message, type ScopeKey } from "./flackle/types";
 import { useSettings } from "./settings";
-import { tapIncoming, useChat } from "./store";
+import { mentionsMe, tapIncoming, useChat } from "./store";
 
 export const CHANNEL_ID = "messages";
+/** Newest message id per DM that the phone already knows about (the background check skips these). */
 export const SEEN_KEY = "flackle.bg.lastSeen.v1";
+/** Unread and ping counts per server channel at the last look, for the background check. */
+export const SEEN_CHANNELS_KEY = "flackle.bg.channels.v1";
+/** Server and channel names, so background notifications can say where a ping was. */
+export const NAMES_KEY = "flackle.bg.names.v1";
 const PUSH_PATHS = ["/api/push/register", "/api/push/subscribe", "/api/devices", "/api/notifications/devices", "/api/users/me/devices"];
 
 // ---------- in-app banner ----------
@@ -63,23 +68,21 @@ export const useNotifyStatus = create<{ permission: string; push: string; set(p:
 
 // ---------- helpers ----------
 
-function describe(msg: Message, key: ScopeKey): { title: string; mentionsMe: boolean } {
+function describe(msg: Message, key: ScopeKey): { title: string; mentionsMe: boolean; muted: boolean } {
   const st = useChat.getState();
   const s = parseScope(key);
-  const me = st.me;
-  const mentionsMe =
-    /@(everyone|here)\b/i.test(msg.content) || (!!me && new RegExp(`@${me.username.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(msg.content));
+  const pinged = mentionsMe(msg, st.me);
   if (s?.kind === "dm") {
     const conv = st.conversations.find((c) => c.id === s.conversationId);
     const group = (conv?.members.length ?? 2) > 2;
-    return { title: group ? `${msg.author.displayName} in ${conv?.name ?? "group"}` : msg.author.displayName, mentionsMe };
+    return { title: group ? `${msg.author.displayName} in ${conv?.name ?? "group"}` : msg.author.displayName, mentionsMe: pinged, muted: !!conv?.muted };
   }
   if (s?.kind === "channel") {
     const ch = st.channels[s.serverId]?.find((c) => c.id === s.channelId);
     const sv = st.servers.find((x) => x.id === s.serverId);
-    return { title: `${msg.author.displayName} · #${ch?.name ?? "channel"}${sv ? ` · ${sv.name}` : ""}`, mentionsMe };
+    return { title: `${msg.author.displayName} · #${ch?.name ?? "channel"}${sv ? ` · ${sv.name}` : ""}`, mentionsMe: pinged, muted: false };
   }
-  return { title: msg.author.displayName, mentionsMe };
+  return { title: msg.author.displayName, mentionsMe: pinged, muted: false };
 }
 
 const bodyOf = (msg: Message) =>
@@ -92,12 +95,32 @@ export async function presentSystem(title: string, body: string, key: ScopeKey) 
   });
 }
 
+/** Removes notifications (from the notification shade) for chats that have been read. */
+export async function dismissRead(isRead: (key: ScopeKey) => boolean) {
+  if (Platform.OS === "web") return;
+  const shown = await Notifications.getPresentedNotificationsAsync().catch(() => []);
+  for (const n of shown) {
+    const key = (n.request.content.data as any)?.scope;
+    if (typeof key === "string" && isRead(key as ScopeKey)) await Notifications.dismissNotificationAsync(n.request.identifier).catch(() => {});
+  }
+}
+
+/** App-icon badge: unread DMs plus pings in servers (like Discord's red badge). */
+export function badgeCount(): number {
+  const st = useChat.getState();
+  let n = 0;
+  for (const [k, v] of Object.entries(st.unread)) if (k.startsWith("d:") && !st.conversations.find((c) => `d:${c.id}` === k)?.muted) n += v;
+  for (const v of Object.values(st.mentions)) n += v;
+  return n;
+}
+
 function onIncoming(msg: Message, key: ScopeKey) {
   const s = useSettings.getState();
   if (!s.notifications) return;
   const isDm = key.startsWith("d:");
-  const { title, mentionsMe } = describe(msg, key);
-  if (!isDm && (s.notifyServers === "none" || (s.notifyServers === "mentions" && !mentionsMe))) return;
+  const { title, mentionsMe: pinged, muted } = describe(msg, key);
+  if (muted) return; // muted on Flackle
+  if (!isDm && (s.notifyServers === "none" || (s.notifyServers === "mentions" && !pinged))) return;
   const body = s.notifyPreview ? bodyOf(msg) : "New message";
   if (AppState.currentState === "active") {
     if (useChat.getState().activeScope === key || !s.inAppBanners) return;
@@ -131,21 +154,46 @@ export function initNotifications() {
     }).catch(() => {});
   }
 
-  // Remember the newest message per DM so the background check only reports newer ones, and
-  // keep the app-icon badge in step with unread messages.
+  // Remember what the phone already knows about so the background check only reports newer
+  // messages, keep the app-icon badge in step, and clear notifications for chats once they've
+  // been read (here or on another device).
   let seenTimer: ReturnType<typeof setTimeout> | null = null;
+  let readTimer: ReturnType<typeof setTimeout> | null = null;
+  let namesTimer: ReturnType<typeof setTimeout> | null = null;
   useChat.subscribe((st, prev) => {
-    if (st.conversations !== prev.conversations) {
+    const countsChanged = st.unread !== prev.unread || st.mentions !== prev.mentions;
+    if (st.conversations !== prev.conversations || (st.readSynced && (countsChanged || !prev.readSynced))) {
       if (seenTimer) clearTimeout(seenTimer);
       seenTimer = setTimeout(() => {
+        const cur = useChat.getState();
         const map: Record<string, string> = {};
-        for (const c of useChat.getState().conversations) if (c.lastMessageId) map[c.id] = c.lastMessageId;
+        for (const c of cur.conversations) if (c.lastMessageId) map[c.id] = c.lastMessageId;
         AsyncStorage.setItem(SEEN_KEY, JSON.stringify(map)).catch(() => {});
+        if (cur.readSynced) {
+          const chans: Record<string, { unread: number; mentions: number }> = {};
+          for (const [k, v] of Object.entries(cur.unread)) if (k.startsWith("c:") && v > 0) chans[k] = { unread: v, mentions: 0 };
+          for (const [k, v] of Object.entries(cur.mentions)) if (v > 0) chans[k] = { unread: chans[k]?.unread ?? v, mentions: v };
+          AsyncStorage.setItem(SEEN_CHANNELS_KEY, JSON.stringify(chans)).catch(() => {});
+        }
       }, 500);
     }
-    if (st.unread !== prev.unread) {
-      const total = Object.values(st.unread).reduce((a, b) => a + b, 0);
-      Notifications.setBadgeCountAsync(total).catch(() => {});
+    if (countsChanged || st.conversations !== prev.conversations) Notifications.setBadgeCountAsync(badgeCount()).catch(() => {});
+    if (st.readSynced && (countsChanged || !prev.readSynced)) {
+      if (readTimer) clearTimeout(readTimer);
+      readTimer = setTimeout(() => {
+        const cur = useChat.getState();
+        dismissRead((k) => !(cur.unread[k] > 0) && !(cur.mentions[k] > 0)).catch(() => {});
+      }, 400);
+    }
+    if (st.servers !== prev.servers || st.channels !== prev.channels) {
+      if (namesTimer) clearTimeout(namesTimer);
+      namesTimer = setTimeout(() => {
+        const cur = useChat.getState();
+        const names: Record<string, string> = {};
+        for (const sv of cur.servers) names[`s:${sv.id}`] = sv.name;
+        for (const [sid, list] of Object.entries(cur.channels)) for (const c of list) names[`c:${sid}:${c.id}`] = c.name;
+        AsyncStorage.setItem(NAMES_KEY, JSON.stringify(names)).catch(() => {});
+      }, 1000);
     }
   });
 }

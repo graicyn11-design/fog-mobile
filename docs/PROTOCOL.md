@@ -29,6 +29,11 @@ These notes come from Fog Client's injected scripts (`core.js`, `message-logger.
 - **Socket:** `GET /api/ws/url` → `{ url, ticket }`. Connect to `url?ticket=…&sendq=1&tab=<uuid>`. Each ticket is good for one connection.
   - The server sends `hello` first, with `v`, `session_id`, `presences`, `activities`, `queued_sends`, `released_sends`.
   - Send `subscribe_servers { server_ids }` after opening, or server channel events don't arrive.
+- **Read state:**
+  - DMs: conversations carry `unread_count`, which is left out when it's 0.
+  - Channels: `GET /api/servers/@me/unread-summary` → `{ channels: [{ server_id, channel_id, unread_count, mention_count, blocked_unread_count, blocked_mention_count }] }`. `/api/entry` has the same list as `servers.unread_channels`.
+  - Mark read on the socket: `mark_read { conversation_id, message_id }` and `mark_channel_read_channel { server_id, channel_id, message_id }`.
+  - Read elsewhere arrives as `conversation_read { conversation_id, message_id }`, `channel_read { server_id, channel_id, message_id }` and `server_read { server_id }`.
   - Heartbeat: `ping { idle }` every 45 s → `pong`. The web app gives up after 20 s with no pong.
   - One socket message can hold several frames separated by `\n`.
   - Close codes: 1000 and 4001 (session ended) aren't retried, 4003 means taken over, 1012 means the server is restarting.
@@ -57,6 +62,8 @@ Frames are JSON `{ type, payload }`.
 | `delete_message` / `delete_channel_message` | `message_id`, plus scope id |
 | `typing_start` / `typing_stop` | DMs |
 | `channel_typing_start` / `channel_typing_stop` | server channels |
+| `mark_read` | `conversation_id, message_id` |
+| `mark_channel_read_channel` | `server_id, channel_id, message_id` |
 
 **Received**
 
@@ -68,6 +75,7 @@ Frames are JSON `{ type, payload }`.
 | `message_edited` / `channel_message_edited` | `{ message_id, content, … }` |
 | `message_deleted` / `channel_message_deleted` | `{ message_id, … }` |
 | `message_bulk_delete` / `channel_messages_bulk_deleted` | `{ message_ids, … }` |
+| `conversation_read` / `channel_read` / `server_read` | read on another device: scope ids and `message_id` |
 
 ## Learned at runtime (Teach Fog)
 

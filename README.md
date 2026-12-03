@@ -24,8 +24,9 @@ Every push to `main` builds both apps on GitHub and, if the Android build opens 
 - **Voice channels and calls:** see who's in each voice channel and join with one tap. Call anyone from a DM with the phone button, and answer or decline incoming calls. Mute, deafen and leave controls, speaking rings, and an in-call bar on every screen.
 - **Notifications:**
   - banners while the app is open
-  - system notifications in the background
-  - a background check while it's closed
+  - on Android, instant notifications in the background and with the app swiped away ("Stay connected in the background", a foreground service in `modules/keep-alive`)
+  - otherwise a background check about every 15 minutes (DMs and server pings)
+  - read state syncs with Flackle: reading a chat on the phone marks it read on flackle.com and vice versa, and notifications for chats you've read go away
   - real push once Flackle's server supports it (`docs/PUSH.md`)
 - **Settings:**
   - dark, black and light themes, following the phone's light or dark mode
@@ -81,6 +82,7 @@ src/components/             chat, composer, emoji picker, voice, banners, lists
 src/lib/flackle/            endpoints, session, learned protocol, REST, socket, converters
 src/lib/voice*.ts           call state + the bridge inside Flackle's page
 src/lib/notify.ts           banners, notifications, push registration
+src/lib/keepAlive.ts        Android background connection (with modules/keep-alive)
 scripts/smoke-android.sh    the emulator launch test used by the build
 ```
 

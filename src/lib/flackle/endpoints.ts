@@ -33,6 +33,8 @@ export const paths = {
   dmAttachments: "/api/conversations/:id/attachments",
   // CONFIRMED: { klipy: { app_key, customer_id }, folders, saved }
   gifConfig: "/api/gifs",
+  /** { channels: [{ server_id, channel_id, unread_count, mention_count, … }] }. CONFIRMED */
+  unreadSummary: "/api/servers/@me/unread-summary",
 };
 
 /** CONFIRMED: Flackle's GIF picker searches KLIPY directly with the key from /api/gifs. */
@@ -73,6 +75,8 @@ export const frames = {
   channelTypingStart: "channel_typing_start", // { server_id, channel_id }
   channelTypingStop: "channel_typing_stop",
   subscribeServers: "subscribe_servers", // { server_ids } — needed to receive server channel messages
+  markReadDm: "mark_read", // { conversation_id, message_id } CONFIRMED
+  markReadChannel: "mark_channel_read_channel", // { server_id, channel_id, message_id } CONFIRMED
   ping: "ping", // { idle } → "pong"
   hello: "hello", // first frame from the server
   // received
@@ -85,6 +89,10 @@ export const frames = {
   deletedChannel: "channel_message_deleted",
   bulkDeletedDm: "message_bulk_delete", // { message_ids, conversation_id }
   bulkDeletedChannel: "channel_messages_bulk_deleted",
+  // Read somewhere (another device, or this one echoed back). CONFIRMED from flackle.com/app.
+  readDm: "conversation_read", // { conversation_id, message_id }
+  readChannel: "channel_read", // { server_id, channel_id, message_id }
+  readServer: "server_read", // { server_id }
 } as const;
 
 /** Turns /api/servers/123/channels/456 into /api/servers/:id/channels/:id for matching. */

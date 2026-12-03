@@ -35,6 +35,14 @@ export const tapFrames = new Set<(f: Frame) => void>();
 let appStateSub: { remove(): void } | null = null;
 export const tapIncoming = new Set<(m: Message, key: ScopeKey) => void>();
 
+/** Whether a message pings you: @you, @everyone/@here, or a reply to one of your messages. */
+export function mentionsMe(msg: Message, me: User | null): boolean {
+  if (/@(everyone|here)\b/i.test(msg.content)) return true;
+  if (!me) return false;
+  if (msg.replyTo?.authorId && msg.replyTo.authorId === me.id) return true;
+  return new RegExp(`@${me.username.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(msg.content);
+}
+
 /** Adds or removes one reaction; "mine" guards against double-counting our own echo. */
 export function bumpReaction(list: Reaction[] | undefined, emoji: string, add: boolean, mine: boolean, imageUrl?: string): Reaction[] {
   const out = (list ?? []).map((r) => ({ ...r }));
@@ -84,7 +92,12 @@ interface Store {
   conversationsError?: string;
   chats: Record<ScopeKey, ChatState>;
   typing: Record<ScopeKey, Record<Id, TypingUser>>;
+  /** Unread messages per chat. Comes from Flackle on load, then counts up live. */
   unread: Record<ScopeKey, number>;
+  /** Pings per server channel (@you, @everyone, replies to you). */
+  mentions: Record<ScopeKey, number>;
+  /** Flackle's read state has been loaded at least once since signing in. */
+  readSynced: boolean;
   activeScope: ScopeKey | null;
   selectedServerId: Id | null;
 
@@ -93,6 +106,10 @@ interface Store {
   loadServers(): Promise<void>;
   loadChannels(serverId: Id, force?: boolean): Promise<void>;
   loadConversations(): Promise<void>;
+  /** Loads which server channels are unread or have pings. */
+  loadUnread(): Promise<void>;
+  /** Marks the open chat as read, here and on Flackle (so other devices clear it too). */
+  markSeen(key: ScopeKey): void;
   selectServer(id: Id): void;
   openChat(scope: Scope): void;
   closeChat(key: ScopeKey): void;
@@ -117,6 +134,10 @@ const emptyChat = (): ChatState => ({ messages: [], hasMore: true, loading: fals
 const ackTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const uploadedFor = new Map<string, Uploaded[]>(); // nonce -> finished uploads (reused on retry)
 let convReloadTimer: ReturnType<typeof setTimeout> | null = null;
+/** Newest message id reported to Flackle as read, per chat. */
+const lastMarked = new Map<ScopeKey, Id>();
+const markTimers = new Map<ScopeKey, ReturnType<typeof setTimeout>>();
+const isViewing = (key: ScopeKey) => AppState.currentState === "active" && useChat.getState().activeScope === key;
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -190,7 +211,16 @@ export const useChat = create<Store>()((set, get) => {
       return { typing: { ...s.typing, [key]: rest } };
     });
     const mine = isMine(msg);
-    if (key !== get().activeScope && !mine) set((s) => ({ unread: { ...s.unread, [key]: (s.unread[key] ?? 0) + 1 } }));
+    if (!mine) {
+      if (isViewing(key)) get().markSeen(key);
+      else {
+        const ping = key.startsWith("c:") && mentionsMe(msg, get().me);
+        set((s) => ({
+          unread: { ...s.unread, [key]: (s.unread[key] ?? 0) + 1 },
+          mentions: ping ? { ...s.mentions, [key]: (s.mentions[key] ?? 0) + 1 } : s.mentions,
+        }));
+      }
+    }
     if (!mine) for (const fn of tapIncoming) try { fn(msg, key); } catch {}
     if (key.startsWith("d:")) {
       const id = key.slice(2);
@@ -342,6 +372,8 @@ export const useChat = create<Store>()((set, get) => {
     chats: {},
     typing: {},
     unread: {},
+    mentions: {},
+    readSynced: false,
     activeScope: null,
     selectedServerId: null,
 
@@ -356,6 +388,7 @@ export const useChat = create<Store>()((set, get) => {
       appStateSub = AppState.addEventListener("change", (st) => {
         if (st === "active") {
           if (awaySince && Date.now() - awaySince > 2000) get().resync();
+          else if (get().activeScope) get().markSeen(get().activeScope!);
           awaySince = 0;
         } else if (!awaySince) awaySince = Date.now();
       });
@@ -372,19 +405,23 @@ export const useChat = create<Store>()((set, get) => {
       const me = await backend.me().catch(() => null);
       if (get().backend !== backend) return;
       if (me) set({ me });
-      await Promise.all([get().loadServers(), get().loadConversations()]);
+      await Promise.all([get().loadServers(), get().loadConversations(), get().loadUnread()]);
+      if (get().backend === backend) set({ readSynced: true });
     },
 
     stop() {
       appStateSub?.remove();
       appStateSub = null;
+      markTimers.forEach(clearTimeout);
+      markTimers.clear();
+      lastMarked.clear();
       get().backend?.disconnect();
       ackTimers.forEach(clearTimeout);
       ackTimers.clear();
       set({
         backend: null, me: null, connection: "idle", servers: [], serversStatus: "idle", serversError: undefined,
         channels: {}, channelsStatus: {}, conversations: [], conversationsStatus: "idle", conversationsError: undefined,
-        chats: {}, typing: {}, unread: {}, activeScope: null, selectedServerId: null,
+        chats: {}, typing: {}, unread: {}, mentions: {}, readSynced: false, activeScope: null, selectedServerId: null,
       });
     },
 
@@ -424,10 +461,67 @@ export const useChat = create<Store>()((set, get) => {
       try {
         const conversations = await b.listConversations();
         if (get().backend !== b) return;
-        set({ conversations, conversationsStatus: "ready" });
+        // Flackle's counts win, so chats read on another device don't show as unread here.
+        set((s) => {
+          const unread = { ...s.unread };
+          for (const c of conversations) {
+            const k: ScopeKey = `d:${c.id}`;
+            unread[k] = isViewing(k) ? 0 : c.unreadCount ?? 0;
+          }
+          return { conversations, conversationsStatus: "ready", unread };
+        });
       } catch (e) {
         if (get().backend === b) set({ conversationsStatus: "error", conversationsError: errText(e) });
       }
+    },
+
+    async loadUnread() {
+      const b = get().backend;
+      if (!b) return;
+      try {
+        const list = await b.unreadChannels();
+        if (get().backend !== b) return;
+        set((s) => {
+          const unread: Record<ScopeKey, number> = {};
+          const mentions: Record<ScopeKey, number> = {};
+          for (const [k, v] of Object.entries(s.unread)) if (!k.startsWith("c:")) unread[k] = v;
+          for (const [k, v] of Object.entries(s.mentions)) if (!k.startsWith("c:")) mentions[k] = v;
+          for (const c of list) {
+            const k: ScopeKey = `c:${c.serverId}:${c.channelId}`;
+            if (isViewing(k)) continue;
+            if (c.unread > 0) unread[k] = c.unread;
+            if (c.mentions > 0) mentions[k] = c.mentions;
+          }
+          return { unread, mentions };
+        });
+      } catch {
+        // Keep the counts we have.
+      }
+    },
+
+    markSeen(key) {
+      if (!isViewing(key)) return;
+      if (get().unread[key] || get().mentions[key]) set((s) => ({ unread: { ...s.unread, [key]: 0 }, mentions: { ...s.mentions, [key]: 0 } }));
+      const t = markTimers.get(key);
+      if (t) clearTimeout(t);
+      // Batched, so a burst of messages sends one read receipt.
+      markTimers.set(
+        key,
+        setTimeout(() => {
+          markTimers.delete(key);
+          const b = get().backend, scope = parseScope(key);
+          if (!b || !scope || !isViewing(key)) return;
+          const list = get().chats[key]?.messages ?? [];
+          let newest: Id | undefined;
+          for (let i = list.length - 1; i >= 0 && !newest; i--) if (!isPendingId(list[i].id) && !list[i].deleted) newest = list[i].id;
+          if (!newest && scope.kind === "dm") newest = get().conversations.find((c) => c.id === scope.conversationId)?.lastMessageId;
+          if (!newest) return;
+          const prev = lastMarked.get(key);
+          if (prev && compareIds(newest, prev) <= 0) return;
+          lastMarked.set(key, newest);
+          b.markRead(scope, newest);
+        }, 700)
+      );
     },
 
     selectServer(id) {
@@ -437,7 +531,8 @@ export const useChat = create<Store>()((set, get) => {
 
     openChat(scope) {
       const key = scopeKey(scope);
-      set((s) => ({ activeScope: key, unread: { ...s.unread, [key]: 0 } }));
+      set((s) => ({ activeScope: key, unread: { ...s.unread, [key]: 0 }, mentions: { ...s.mentions, [key]: 0 } }));
+      get().markSeen(key);
       const c = get().chats[key];
       // A chat opened before may be out of date (new messages while it was closed or the app was
       // away), so it's always refreshed; the saved copy shows in the meantime.
@@ -449,6 +544,7 @@ export const useChat = create<Store>()((set, get) => {
     resync() {
       if (!get().backend) return;
       get().loadConversations();
+      get().loadUnread();
       const key = get().activeScope;
       if (key) get().refreshChat(key);
     },
@@ -483,6 +579,7 @@ export const useChat = create<Store>()((set, get) => {
           }
           return { messages: merged, hasMore: connects ? cur.hasMore || page.hasMore : page.hasMore, error: undefined };
         });
+        if (get().activeScope === key) get().markSeen(key);
       } catch {
         // Keep showing the saved copy; the connection banner says if something is wrong.
       }
@@ -507,6 +604,7 @@ export const useChat = create<Store>()((set, get) => {
           for (const m of extra) merged = upsert(merged, m);
           return { messages: merged, hasMore: page.hasMore, loading: false, loadedOnce: true };
         });
+        if (get().activeScope === key) get().markSeen(key);
       } catch (e) {
         patchChat(key, () => ({ loading: false, loadedOnce: true, error: errText(e) }));
       }
@@ -668,6 +766,34 @@ export const useChat = create<Store>()((set, get) => {
         case frames.deletedChannel:
           if (p.message_id != null) applyDelete(scopeOfPayload(p, f.type === frames.deletedChannel), [String(p.message_id)]);
           return;
+        case frames.readDm:
+        case frames.readChannel:
+        case frames.readServer: {
+          // Read on another device (or our own read echoed back): clear the counts here too.
+          const keys: ScopeKey[] =
+            f.type === frames.readServer
+              ? p.server_id != null
+                ? [...Object.keys(get().unread), ...Object.keys(get().mentions)].filter((k) => k.startsWith(`c:${p.server_id}:`))
+                : []
+              : [scopeOfPayload(p, f.type === frames.readChannel)].filter((k): k is ScopeKey => !!k);
+          if (!keys.length) return;
+          if (p.message_id != null) for (const k of keys) {
+            const prev = lastMarked.get(k);
+            if (!prev || compareIds(String(p.message_id), prev) > 0) lastMarked.set(k, String(p.message_id));
+          }
+          set((s) => {
+            const unread = { ...s.unread }, mentions = { ...s.mentions };
+            for (const k of keys) {
+              // A newer message than the one read elsewhere stays unread.
+              const newest = s.chats[k]?.messages.filter((m) => !isPendingId(m.id)).slice(-1)[0];
+              if (p.message_id != null && newest && compareIds(newest.id, String(p.message_id)) > 0 && !isMine(newest)) continue;
+              unread[k] = 0;
+              mentions[k] = 0;
+            }
+            return { unread, mentions };
+          });
+          return;
+        }
         case frames.bulkDeletedDm:
         case frames.bulkDeletedChannel:
           if (Array.isArray(p.message_ids)) applyDelete(scopeOfPayload(p, f.type === frames.bulkDeletedChannel), p.message_ids.map(String));
