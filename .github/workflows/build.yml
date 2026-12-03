@@ -1,0 +1,126 @@
+name: Build Fog
+
+# Builds an installable Android APK and an unsigned iOS IPA, then publishes both as a release.
+# The first run also unpacks fog-mobile.zip (uploaded through the website) into real source files.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.commit.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: unzip
+        shell: bash
+        run: |
+          if [ -f fog-mobile.zip ]; then
+            unzip -o -q fog-mobile.zip -d .
+            rm -f fog-mobile.zip
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: ${{ steps.unzip.outputs.changed == 'true' }}
+        uses: stefanzweifel/git-auto-commit-action@v5
+        with:
+          commit_message: Unpack Fog source from fog-mobile.zip
+      - id: commit
+        shell: bash
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  android:
+    needs: unpack
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.unpack.outputs.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: npm ci
+      - run: npx expo prebuild --platform android --no-install
+      - name: Build APK
+        working-directory: android
+        shell: bash
+        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,armeabi-v7a
+      - run: cp android/app/build/outputs/apk/release/app-release.apk Fog.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Fog-android
+          path: Fog.apk
+
+  ios:
+    needs: unpack
+    runs-on: macos-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.unpack.outputs.sha }}
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx expo prebuild --platform ios
+      - name: Build (unsigned)
+        shell: bash
+        run: |
+          WS=$(ls -d ios/*.xcworkspace | head -1)
+          SCHEME=$(basename "$WS" .xcworkspace)
+          xcodebuild -quiet -workspace "$WS" -scheme "$SCHEME" -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+      - name: Package IPA
+        shell: bash
+        run: |
+          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry Fog-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Fog-ios
+          path: Fog-unsigned.ipa
+
+  release:
+    needs: [android, ios]
+    if: ${{ always() && (needs.android.result == 'success' || needs.ios.result == 'success') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v1.1.0-build${{ github.run_number }}"
+          cat > notes.md <<'EOF'
+          **Android:** download `Fog.apk` on your phone and open it. Allow installs from your browser or Files app if Android asks.
+
+          **iPhone:** `Fog-unsigned.ipa` isn't signed by Apple, so it needs a sideloading app such as AltStore, SideStore or Sideloadly, which signs it with your own Apple ID. With a free Apple ID the app must be refreshed every 7 days.
+          EOF
+          gh release create "$TAG" out/* --repo "${{ github.repository }}" --title "Fog 1.1.0 (build ${{ github.run_number }})" --notes-file notes.md --latest
