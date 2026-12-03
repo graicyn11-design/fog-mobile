@@ -3,7 +3,7 @@
 // paths (acks, edits, deletes, typing) get exercised too.
 
 import { frames } from "../flackle/endpoints";
-import type { Backend, Channel, ConnectionState, Conversation, Frame, Gif, Id, LocalFile, Message, MessagePage, Scope, Server, Uploaded, User } from "../flackle/types";
+import type { Backend, Channel, ConnectionState, Conversation, Frame, Gif, Id, InviteInfo, LocalFile, MediaRef, Message, MessagePage, Scope, Server, Uploaded, User } from "../flackle/types";
 import { DEMO_GIFS } from "./demoGifs";
 import { scopeKey } from "../flackle/types";
 
@@ -80,7 +80,7 @@ const SCRIPT: Record<string, [number, string][]> = {
   ],
   "d:4002": [[2, "lunch tomorrow?"], [0, "yes, 12:30?"], [2, "perfect"]],
   "d:4003": [[3, "group project check-in: slides by thursday?"], [4, "on it"], [5, "I'll do the conclusion"]],
-  "d:4004": [[4, "sent you the trail map"]],
+  "d:4004": [[4, "sent you the trail map"], [4, "also come hang out here https://flackle.com/invite/STARGAZERS"]],
 };
 
 const REPLIES = ["haha", "true", "wait really?", "omg", "same", "ok that's amazing", "👀", "say more", "lol yes", "agreed"];
@@ -139,9 +139,10 @@ export class DemoBackend implements Backend {
     return me;
   }
   async listServers() {
-    return servers;
+    return this.joined.has("2099") ? [...servers, { id: "2099", name: "Stargazers" }] : servers;
   }
   async listChannels(serverId: Id) {
+    if (serverId === "2099") return [{ id: "3901", serverId: "2099", name: "welcome", kind: "text" as const, position: 1 }];
     return channels[serverId] ?? [];
   }
   async listConversations() {
@@ -195,6 +196,21 @@ export class DemoBackend implements Backend {
   }
 
   private saved: Gif[] = [];
+  private joined = new Set<string>();
+
+  async inviteInfo(code: string): Promise<InviteInfo> {
+    const c = code.toUpperCase();
+    if (c === "STARGAZERS") return { code: c, serverId: "2099", name: "Stargazers", members: 1284, online: 312 };
+    const s = servers.find((x) => x.name.replace(/\s+/g, "").toUpperCase() === c);
+    if (s) return { code: c, serverId: s.id, name: s.name, members: 42, online: 9 };
+    throw new Error("This invite is invalid or has expired.");
+  }
+
+  async joinInvite(code: string) {
+    const info = await this.inviteInfo(code);
+    this.joined.add(info.serverId);
+    return { serverId: info.serverId };
+  }
 
   async savedGifs(): Promise<Gif[]> {
     return [...this.saved];
@@ -226,7 +242,7 @@ export class DemoBackend implements Backend {
     });
   }
 
-  send(scope: Scope, content: string, nonce: string, replyTo?: Id, attachments?: Uploaded[]) {
+  send(scope: Scope, content: string, nonce: string, replyTo?: Id, attachments?: Uploaded[], _media?: MediaRef[]) {
     const key = scopeKey(scope);
     const orig = replyTo ? seed(key).find((x) => x.id === replyTo) : undefined;
     const msg: Message = {

@@ -101,6 +101,12 @@ export interface Message {
   replyTo?: ReplyRef;
   /** Files still to upload for a pending send (kept so a failed send can be retried). */
   localFiles?: LocalFile[];
+  /** GIFs sent the way Flackle's picker sends them (kept for retries). */
+  media?: MediaRef[];
+  /** Message Logger (Fog Client): deleted on Flackle but kept on screen. */
+  deleted?: boolean;
+  /** Earlier versions of an edited message, oldest first. */
+  editHistory?: { content: string; at?: number }[];
   pending?: boolean;
   failed?: boolean;
   failReason?: string;
@@ -148,6 +154,24 @@ export interface Transport {
 }
 
 /** A GIF from Flackle's GIF search (or the demo). */
+/** A GIF attached to a message the way Flackle's picker does it: { url, width, height, video_url }. */
+export interface MediaRef {
+  url: string;
+  width?: number;
+  height?: number;
+  videoUrl?: string;
+}
+
+export interface InviteInfo {
+  code: string;
+  serverId: Id;
+  name: string;
+  iconUrl?: string;
+  bannerUrl?: string;
+  members?: number;
+  online?: number;
+}
+
 export interface Gif {
   id: string;
   /** Full GIF, sent in the message. */
@@ -158,6 +182,8 @@ export interface Gif {
   height?: number;
   /** For saved GIFs: the folder it's saved in (null = Favorites). */
   folderId?: string | null;
+  /** MP4 version, when the provider has one. */
+  videoUrl?: string;
 }
 
 export interface MessagePage {
@@ -173,7 +199,11 @@ export interface Backend {
   listChannels(serverId: Id): Promise<Channel[]>;
   listConversations(): Promise<Conversation[]>;
   loadMessages(scope: Scope, before?: Id): Promise<MessagePage>;
-  send(scope: Scope, content: string, nonce: string, replyTo?: Id, attachments?: Uploaded[]): void;
+  send(scope: Scope, content: string, nonce: string, replyTo?: Id, attachments?: Uploaded[], media?: MediaRef[]): void;
+  /** Looks up a server invite (flackle.com/invite/CODE). */
+  inviteInfo(code: string): Promise<InviteInfo>;
+  /** Joins the server an invite is for. */
+  joinInvite(code: string): Promise<{ serverId: Id; channelId?: Id }>;
   edit(scope: Scope, messageId: Id, content: string): void;
   remove(scope: Scope, messageId: Id): void;
   typing(scope: Scope, on: boolean): void;

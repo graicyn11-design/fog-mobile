@@ -3,11 +3,13 @@
 
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
+import { Image } from "expo-image";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Alert, FlatList, Platform, Pressable, Text, View, type HostInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { scopeKey, type Message, type Scope } from "../lib/flackle/types";
+import { useFog } from "../lib/fog";
 import { useSavedGifs } from "../lib/savedGifs";
 import { useSettings } from "../lib/settings";
 import { useChat } from "../lib/store";
@@ -47,6 +49,13 @@ export function ChatView({ scope, title, startLabel, atScreenBottom = true }: { 
   const [mode, setMode] = useState<ComposerMode>(null);
   const [menuFor, setMenuFor] = useState<Message | null>(null);
   const [flashId, setFlashId] = useState<string | null>(null);
+  // Fog Client plugins used here.
+  const doubleTapOn = useFog((s) => !!s.enabled.messageClickActions);
+  const jumpButtonOn = useFog((s) => !!s.enabled.scrollButtons);
+  const bgOn = useFog((s) => !!s.enabled.background);
+  const bgUrl = useFog((s) => String(s.options.background?.url ?? "").trim());
+  const bgDim = useFog((s) => Number(s.options.background?.dim ?? 70));
+  const [scrolledUp, setScrolledUp] = useState(false);
   const list = useRef<FlatList<{ m: Message; flags: RowFlags }>>(null);
   const root = useRef<HostInstance>(null);
   const keyboard = useKeyboardInset(root);
@@ -143,6 +152,16 @@ export function ChatView({ scope, title, startLabel, atScreenBottom = true }: { 
     [haptics, toggleReaction, key] // eslint-disable-line react-hooks/exhaustive-deps
   );
   const onAddReaction = useCallback((m: Message) => setPickerFor(m), []);
+  // Fog Client: Double-Tap Actions (reply, or edit your own).
+  const onDoubleTap = useCallback(
+    (m: Message) => {
+      if (isPendingId(m.id) || m.deleted) return;
+      if (haptics) Haptics.selectionAsync().catch(() => {});
+      const mine = !!me && (m.author.id === me.id || m.author.username === me.username);
+      setMode(mine ? { kind: "edit", target: m } : { kind: "reply", target: m });
+    },
+    [haptics, me]
+  );
 
   const doDelete = (m: Message) => {
     const go = () => remove(scope, m);
@@ -188,6 +207,12 @@ export function ChatView({ scope, title, startLabel, atScreenBottom = true }: { 
 
   return (
     <View ref={root} style={{ flex: 1, backgroundColor: t.c.bg, paddingBottom: keyboard }} collapsable={false}>
+      {bgOn && bgUrl ? (
+        <View pointerEvents="none" style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0 }}>
+          <Image source={{ uri: bgUrl }} style={{ flex: 1 }} contentFit="cover" />
+          <View style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, backgroundColor: t.c.bg, opacity: bgDim / 100 }} />
+        </View>
+      ) : null}
       <ConnectionBanner />
       <VoiceBar />
       {failedFirstLoad ? (
@@ -216,8 +241,11 @@ export function ChatView({ scope, title, startLabel, atScreenBottom = true }: { 
               onToggleReaction={onToggleReaction}
               onAddReaction={onAddReaction}
               onJumpTo={jumpTo}
+              onDoubleTap={doubleTapOn ? onDoubleTap : undefined}
             />
           )}
+          onScroll={jumpButtonOn ? (e) => setScrolledUp(e.nativeEvent.contentOffset.y > 600) : undefined}
+          scrollEventThrottle={jumpButtonOn ? 120 : undefined}
           onEndReached={() => loadOlder(key)}
           onEndReachedThreshold={0.4}
           ListFooterComponent={header}
@@ -227,9 +255,23 @@ export function ChatView({ scope, title, startLabel, atScreenBottom = true }: { 
           initialNumToRender={20}
           maxToRenderPerBatch={20}
           windowSize={11}
-          style={{ flex: 1 }}
+          style={{ flex: 1, backgroundColor: bgOn && bgUrl ? "transparent" : undefined }}
         />
       )}
+      {jumpButtonOn && scrolledUp ? (
+        <Pressable
+          onPress={() => list.current?.scrollToOffset({ offset: 0, animated: true })}
+          accessibilityLabel="Jump to present"
+          style={({ pressed }) => ({
+            position: "absolute", alignSelf: "center", bottom: t.s(84) + (atScreenBottom && keyboard === 0 ? insets.bottom : 0) + keyboard,
+            flexDirection: "row", alignItems: "center", gap: t.s(6), paddingHorizontal: t.s(14), height: t.s(34), borderRadius: t.s(17),
+            backgroundColor: t.c.accent, opacity: pressed ? 0.85 : 1, elevation: 6, shadowColor: "#000", shadowOpacity: 0.3, shadowRadius: 8,
+          })}
+        >
+          <Text style={{ color: t.c.onAccent, fontSize: t.f(13), fontWeight: "800" }}>Jump to present</Text>
+          <Icon name="arrow-down" size={15} color={t.c.onAccent} />
+        </Pressable>
+      ) : null}
       <TypingRow scopeKey={key} />
       <Composer
         scope={scope}

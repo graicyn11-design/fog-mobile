@@ -260,6 +260,7 @@ export const useVoice = create<VoiceStore>()((set, get) => {
 
     setShowPage(v) {
       set({ showPage: v });
+      if (!get().demo) run(voiceCall("setVisible", v));
     },
 
     retry() {
@@ -282,7 +283,10 @@ export const useVoice = create<VoiceStore>()((set, get) => {
           }
           return;
         case "state":
-          if (data.state === "connected") set({ status: "connected", error: undefined, startedAt: s.startedAt ?? Date.now(), showPage: false });
+          if (data.state === "connected") {
+            if (s.showPage) run(voiceCall("setVisible", false));
+            set({ status: "connected", error: undefined, startedAt: s.startedAt ?? Date.now(), showPage: false });
+          }
           else if (data.state === "left") set({ status: "idle", startedAt: undefined, showPage: false });
           else if (data.state === "disconnected" && s.status === "connected") set({ status: "failed", error: "The call dropped. Try again." });
           return;

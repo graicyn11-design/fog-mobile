@@ -6,6 +6,7 @@ import { Modal, Pressable, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useTheme } from "../lib/theme/useTheme";
+import { pluginOn } from "../lib/fog";
 
 export const QUICK = ["👍", "❤️", "😂", "😮", "😢", "🔥"];
 
@@ -80,7 +81,7 @@ export function EmojiPicker({ visible, onClose, onPick }: { visible: boolean; on
   const insets = useSafeAreaInsets();
   const width = Math.min(t.width, 560);
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
+    <Modal visible={visible} transparent animationType={pluginOn("reduceMotion") ? "none" : "slide"} onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
       <Pressable style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.4)" }} onPress={onClose} accessibilityLabel="Close emoji picker" />
       <View
         style={{

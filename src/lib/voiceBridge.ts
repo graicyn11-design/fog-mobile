@@ -48,6 +48,19 @@ export const VOICE_BRIDGE = `
     levels.self *= 0.5; levels.remote *= 0.5;
   }, 300);
 
+  // ---- keep the hidden page light ----
+  // The page is never seen, so skip drawing it (and its animations); its scripts and audio keep
+  // running. Less work for the page means less lag in the call.
+  var quietStyle = null;
+  var quiet = function () {
+    try {
+      quietStyle = document.createElement("style");
+      quietStyle.textContent = "body>*{content-visibility:hidden!important}*,*::before,*::after{animation:none!important;transition:none!important}";
+      (document.head || document.documentElement).appendChild(quietStyle);
+    } catch (e) {}
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", quiet); else quiet();
+
   // ---- hooks installed before Flackle's scripts run ----
   var md = navigator.mediaDevices;
   if (md && md.getUserMedia) {
@@ -64,6 +77,9 @@ export const VOICE_BRIDGE = `
         var pc = Reflect.construct(t, a, nt);
         pcs.push(pc);
         pc.addEventListener("track", function (e) {
+          // Play incoming audio as soon as it arrives instead of buffering extra for smoothness:
+          // this is most of the delay you hear on phones.
+          try { if (e.receiver) { if ("jitterBufferTarget" in e.receiver) e.receiver.jitterBufferTarget = 0; if ("playoutDelayHint" in e.receiver) e.receiver.playoutDelayHint = 0; } } catch (x) {}
           var s = (e.streams && e.streams[0]) || new MediaStream([e.track]);
           if (remoteStreams.indexOf(s) < 0) { remoteStreams.push(s); watchLevel(s, "remote"); }
         });
@@ -233,6 +249,8 @@ export const VOICE_BRIDGE = `
       muted = !!v;
       localStreams.forEach(function (s) { s.getAudioTracks().forEach(function (t) { t.enabled = !muted; }); });
     },
+    // "Show Flackle's page" on the call screen: draw the page again while it's on screen.
+    setVisible: function (v) { if (quietStyle) quietStyle.disabled = !!v; },
     setDeafen: function (v) {
       var vs = voiceStore();
       if (vs && vs.getState().connection) { if (!!vs.getState().localState.selfDeafen !== !!v) vs.getState().toggleDeafen(); return; }
@@ -245,5 +263,5 @@ export const VOICE_BRIDGE = `
 true;
 `;
 
-export const voiceCall = (fn: "join" | "leave" | "setMute" | "setDeafen", arg?: unknown) =>
+export const voiceCall = (fn: "join" | "leave" | "setMute" | "setDeafen" | "setVisible", arg?: unknown) =>
   `window.__appVoice && window.__appVoice.${fn}(${arg === undefined ? "" : JSON.stringify(arg)}); true;`;

@@ -1,14 +1,17 @@
 import { Image } from "expo-image";
-import { memo, useState } from "react";
-import { Linking, Pressable, Text, View } from "react-native";
+import { memo, useRef, useState } from "react";
+import { Alert, Linking, Pressable, Text, View } from "react-native";
 
 import { mediaInText } from "../lib/flackle/gifs";
 import type { Attachment, Message } from "../lib/flackle/types";
+import { KEYWORD_COLORS, useFog } from "../lib/fog";
 import { useSettings } from "../lib/settings";
 import type { Theme } from "../lib/theme/useTheme";
 import { dayLabel, timeOf } from "../lib/util/format";
 import { isGifUrl, gifFromUrl } from "../lib/savedGifs";
 import { GifStar } from "./GifStar";
+import { InviteCard } from "./InviteCard";
+import { inviteCodesIn } from "../lib/invites";
 import { useImageViewer } from "./ImageViewer";
 import { MessageText } from "./MessageText";
 import { Avatar, Icon } from "./ui";
@@ -66,36 +69,74 @@ function Reactions({ m, t, onToggle, onAdd }: { m: Message; t: Theme; onToggle: 
   );
 }
 
+/** Fog Client plugins that change how pictures in messages look. */
+interface MediaLook {
+  blur: boolean;
+  hidden: boolean;
+  paused: boolean;
+  radius?: number;
+  noFade: boolean;
+}
+
+/** Text-Only Mode: a small chip in place of the picture; it still opens it. */
+function MediaChip({ label, t, onPress }: { label: string; t: Theme; onPress: () => void }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      style={{ flexDirection: "row", alignItems: "center", gap: t.s(6), paddingHorizontal: t.s(10), paddingVertical: t.s(6), borderRadius: t.s(8), backgroundColor: t.c.surfaceAlt, alignSelf: "flex-start", marginTop: t.s(4) }}
+      accessibilityRole="button"
+      accessibilityLabel={`${label}, hidden. Tap to view.`}
+    >
+      <Icon name="image-outline" size={16} color={t.c.textMuted} />
+      <Text style={{ color: t.c.textMuted, fontSize: t.f(13), fontWeight: "600" }}>{label}</Text>
+    </Pressable>
+  );
+}
+
 /** An image or GIF linked in the message text, shown inline at its own shape. */
-function InlineMedia({ url, t, maxWidth }: { url: string; t: Theme; maxWidth: number }) {
+function InlineMedia({ url, t, maxWidth, look }: { url: string; t: Theme; maxWidth: number; look: MediaLook }) {
   const [ratio, setRatio] = useState(4 / 3);
   const [size, setSize] = useState<{ w?: number; h?: number }>({});
+  const [revealed, setRevealed] = useState(!look.blur);
   const w = Math.min(maxWidth, 300);
   const open = useImageViewer((s) => s.open);
+  const gif = isGifUrl(url);
+  if (look.hidden) return <MediaChip label={gif ? "GIF" : "Image"} t={t} onPress={() => open(url)} />;
   return (
-    <Pressable onPress={() => open(url, ratio)} accessibilityRole="imagebutton" accessibilityHint="Opens full screen" style={{ marginTop: t.s(4) }}>
+    <Pressable
+      onPress={() => (revealed ? open(url, ratio) : setRevealed(true))}
+      accessibilityRole="imagebutton"
+      accessibilityHint={revealed ? "Opens full screen" : "Shows the picture"}
+      style={{ marginTop: t.s(4) }}
+    >
       <Image
         source={{ uri: url }}
-        autoplay
+        autoplay={!look.paused}
+        blurRadius={revealed ? 0 : 30}
         onLoad={(e) => {
           if (!e.source.width || !e.source.height) return;
           setRatio(e.source.width / e.source.height);
           setSize({ w: e.source.width, h: e.source.height });
         }}
-        style={{ width: w, height: Math.min(w / ratio, w * 1.4), borderRadius: t.s(10), backgroundColor: t.c.surfaceAlt }}
+        style={{ width: w, height: Math.min(w / ratio, w * 1.4), borderRadius: look.radius ?? t.s(10), backgroundColor: t.c.surfaceAlt }}
         contentFit="cover"
-        transition={120}
+        transition={look.noFade ? 0 : 120}
         accessibilityLabel="GIF"
       />
-      {isGifUrl(url) && !url.startsWith("data:") ? (
+      {look.paused && gif && revealed ? (
+        <View pointerEvents="none" style={{ position: "absolute", left: 8, bottom: 8, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6, backgroundColor: "rgba(0,0,0,0.6)" }}>
+          <Text style={{ color: "#fff", fontSize: 11, fontWeight: "800" }}>GIF</Text>
+        </View>
+      ) : null}
+      {gif && revealed && !url.startsWith("data:") ? (
         <GifStar gif={gifFromUrl(url, size.w, size.h)} size={30} style={{ position: "absolute", top: 6, left: w - 36 }} />
       ) : null}
     </Pressable>
   );
 }
 
-function AttachmentView({ a, t, maxWidth, blur }: { a: Attachment; t: Theme; maxWidth: number; blur: boolean }) {
-  const [revealed, setRevealed] = useState(!blur);
+function AttachmentView({ a, t, maxWidth, look }: { a: Attachment; t: Theme; maxWidth: number; look: MediaLook }) {
+  const [revealed, setRevealed] = useState(!look.blur);
   const openViewer = useImageViewer((s) => s.open);
   const isImage = (a.contentType ?? "").startsWith("image") || /\.(png|jpe?g|gif|webp|avif|heic)(\?|$)/i.test(a.url);
   const uploading = a.progress !== undefined && a.progress < 1;
@@ -115,6 +156,7 @@ function AttachmentView({ a, t, maxWidth, blur }: { a: Attachment; t: Theme; max
   }
   const ratio = a.width && a.height ? a.width / a.height : 4 / 3;
   const w = Math.min(maxWidth, a.width ?? maxWidth);
+  if (look.hidden && !uploading) return <MediaChip label={a.name ?? "Image"} t={t} onPress={() => openViewer(a.url, a.width && a.height ? ratio : undefined)} />;
   return (
     <Pressable
       onPress={() => (revealed ? !uploading && openViewer(a.url, a.width && a.height ? ratio : undefined) : setRevealed(true))}
@@ -124,10 +166,11 @@ function AttachmentView({ a, t, maxWidth, blur }: { a: Attachment; t: Theme; max
     >
       <Image
         source={{ uri: a.url }}
-        style={{ width: w, height: Math.min(w / ratio, maxWidth * 1.25), borderRadius: t.s(10), backgroundColor: t.c.surfaceAlt }}
+        style={{ width: w, height: Math.min(w / ratio, maxWidth * 1.25), borderRadius: look.radius ?? t.s(10), backgroundColor: t.c.surfaceAlt }}
         contentFit="cover"
+        autoplay={!look.paused}
         blurRadius={revealed ? 0 : 30}
-        transition={150}
+        transition={look.noFade ? 0 : 150}
         accessibilityLabel={a.name ?? "Image"}
       />
       {uploading ? <Progress value={a.progress ?? 0} t={t} /> : null}
@@ -136,8 +179,8 @@ function AttachmentView({ a, t, maxWidth, blur }: { a: Attachment; t: Theme; max
 }
 
 /** "↱ (avatar) Name  what they said" above a reply, Discord-style. Tap to jump to it. */
-function ReplyHeader({ m, t, gutter, onJump }: { m: Message; t: Theme; gutter: number; onJump?: (id: string) => void }) {
-  const r = m.replyTo!;
+function ReplyHeader({ m, t, gutter, onJump, hideNames, hideFaces }: { m: Message; t: Theme; gutter: number; onJump?: (id: string) => void; hideNames?: boolean; hideFaces?: boolean }) {
+  const r = hideNames || hideFaces ? { ...m.replyTo!, authorName: hideNames ? "••••••" : m.replyTo!.authorName, authorAvatarUrl: hideFaces ? undefined : m.replyTo!.authorAvatarUrl } : m.replyTo!;
   const text = r.content?.trim() ? r.content.replace(/\s+/g, " ") : r.hasAttachments ? "Tap to see attachment" : r.authorName ? "Tap to see the message" : "Original message";
   return (
     <Pressable
@@ -171,7 +214,7 @@ function ReplyHeader({ m, t, gutter, onJump }: { m: Message; t: Theme; gutter: n
 }
 
 export const MessageRow = memo(function MessageRow({
-  m, flags, t, myName, onLongPress, onPressFailed, onToggleReaction, onAddReaction, onJumpTo,
+  m, flags, t, myName, onLongPress, onPressFailed, onToggleReaction, onAddReaction, onJumpTo, onDoubleTap,
 }: {
   m: Message;
   flags: RowFlags;
@@ -182,9 +225,30 @@ export const MessageRow = memo(function MessageRow({
   onToggleReaction: (m: Message, emoji: string) => void;
   onAddReaction: (m: Message) => void;
   onJumpTo?: (messageId: string) => void;
+  /** Fog Client: Double-Tap Actions. */
+  onDoubleTap?: (m: Message) => void;
 }) {
   const clock24 = useSettings((s) => s.clock24);
   const showAvatars = useSettings((s) => s.showAvatars);
+  // Fog Client plugins that change how a message looks.
+  const fog = useFog((s) => s.enabled);
+  const fogOpts = useFog((s) => s.options);
+  const o = (id: string, key: string, d: unknown) => (fogOpts[id]?.[key] ?? d) as any;
+  const hideNames = !!fog.privacy && o("privacy", "names", true);
+  const hideFaces = !!fog.privacy && o("privacy", "avatars", true);
+  const seconds = !!fog.fullTimestamps;
+  const look: MediaLook = {
+    blur: !!fog.blurImages, hidden: !!fog.hideAttachments, paused: !!fog.pauseGifs, noFade: !!fog.reduceMotion,
+    radius: fog.roundedMedia ? Number(o("roundedMedia", "radius", 18)) : undefined,
+  };
+  const keywords = fog.keywordHighlight
+    ? String(o("keywordHighlight", "words", "")).split(",").map((w) => w.trim().toLowerCase()).filter(Boolean)
+    : [];
+  const keywordHit = keywords.length > 0 && keywords.some((w) => m.content.toLowerCase().includes(w));
+  const showDeleted = !!m.deleted;
+  const history = fog.messageLogger && o("messageLogger", "edits", true) ? m.editHistory : undefined;
+  const lastTap = useRef(0);
+  const name = hideNames ? "••••••" : m.author.displayName;
 
   const compact = t.compact;
   const avatarSize = compact ? 28 : 38;
@@ -205,41 +269,95 @@ export const MessageRow = memo(function MessageRow({
       ) : null}
       <Pressable
         onLongPress={() => onLongPress(m)}
-        onPress={m.failed ? () => onPressFailed(m) : undefined}
+        onPress={
+          m.failed
+            ? () => onPressFailed(m)
+            : onDoubleTap
+              ? () => {
+                  const now = Date.now();
+                  if (now - lastTap.current < 300) {
+                    lastTap.current = 0;
+                    onDoubleTap(m);
+                  } else lastTap.current = now;
+                }
+              : undefined
+        }
         delayLongPress={320}
         style={({ pressed }) => ({
           paddingHorizontal: padX,
           paddingTop: head ? t.s(compact ? 6 : 10) : t.s(compact ? 1 : 2),
           paddingBottom: t.s(compact ? 1 : 2),
-          backgroundColor: flags.highlight ? t.c.accent + "30" : pressed ? t.c.surfaceAlt : flags.mentionsMe ? t.c.mention : "transparent",
-          borderLeftWidth: flags.mentionsMe ? 3 : 0,
-          borderLeftColor: t.c.warning,
+          backgroundColor: flags.highlight
+            ? t.c.accent + "30"
+            : pressed
+              ? t.c.surfaceAlt
+              : showDeleted
+                ? "rgba(239,68,68,0.10)"
+                : flags.mentionsMe
+                  ? t.c.mention
+                  : keywordHit
+                    ? KEYWORD_COLORS[String(o("keywordHighlight", "color", "yellow"))] ?? KEYWORD_COLORS.yellow
+                    : "transparent",
+          borderLeftWidth: flags.mentionsMe || showDeleted ? 3 : 0,
+          borderLeftColor: showDeleted ? t.c.danger : t.c.warning,
           opacity: m.pending ? 0.55 : 1,
         })}
         accessibilityHint="Long-press for options"
       >
-        {m.replyTo ? <ReplyHeader m={m} t={t} gutter={gutter} onJump={onJumpTo} /> : null}
+        {m.replyTo ? <ReplyHeader m={m} t={t} gutter={gutter} onJump={onJumpTo} hideNames={hideNames} hideFaces={hideFaces} /> : null}
         <View style={{ flexDirection: "row" }}>
           {showAvatars ? (
-            <View style={{ width: gutter }}>{flags.groupStart || m.replyTo ? <Avatar name={m.author.displayName} url={m.author.avatarUrl} size={avatarSize} /> : null}</View>
+            <View style={{ width: gutter }}>
+              {flags.groupStart || m.replyTo ? (
+                <Avatar name={hideFaces ? "?" : m.author.displayName} url={hideFaces ? undefined : m.author.avatarUrl} size={avatarSize} />
+              ) : fog.timestampStyle ? (
+                <Text style={{ color: o("timestampStyle", "color", "") || t.c.textFaint, fontSize: t.f(9.5), marginTop: t.s(4) }} numberOfLines={1}>
+                  {timeOf(m.createdAt, clock24, seconds).replace(/ (AM|PM)$/, "")}
+                </Text>
+              ) : null}
+            </View>
           ) : null}
-          <View style={{ flex: 1, minWidth: 0 }}>
+          <View style={{ flex: 1, minWidth: 0, maxWidth: fog.readingWidth ? Number(o("readingWidth", "width", 720)) : undefined }}>
             {flags.groupStart || m.replyTo ? (
               <View style={{ flexDirection: "row", alignItems: "baseline", gap: t.s(8), marginBottom: t.s(1) }}>
-                <Text style={{ color: t.c.text, fontWeight: "700", fontSize: t.f(15, true), flexShrink: 1 }} numberOfLines={1}>
-                  {m.author.displayName}
+                <Text style={{ color: hideNames ? t.c.textFaint : t.c.text, fontWeight: "700", fontSize: t.f(15, true), flexShrink: 1 }} numberOfLines={1}>
+                  {name}
                 </Text>
-                <Text style={{ color: t.c.textFaint, fontSize: t.f(11.5) }}>{timeOf(m.createdAt, clock24)}</Text>
+                <Text style={{ color: (fog.timestampStyle && o("timestampStyle", "color", "")) || t.c.textFaint, fontSize: t.f(11.5) }}>{timeOf(m.createdAt, clock24, seconds)}</Text>
+                {showDeleted ? <Text style={{ color: t.c.danger, fontSize: t.f(11), fontWeight: "800" }}>DELETED</Text> : null}
               </View>
             ) : null}
-            {m.content && !media.onlyMedia ? <MessageText content={m.content} t={t} myName={myName} /> : null}
+            {m.content && !media.onlyMedia ? (
+              <MessageText content={m.content} t={t} myName={myName} style={showDeleted ? { color: t.c.danger, opacity: 0.85 } : undefined} />
+            ) : null}
+            {!m.content && showDeleted && !m.attachments.length ? <Text style={{ color: t.c.danger, fontSize: t.f(13), fontStyle: "italic" }}>Deleted message</Text> : null}
+            {inviteCodesIn(m.content).map((code) => (
+              <InviteCard key={code} code={code} t={t} width={Math.min(mediaWidth, 420)} />
+            ))}
             {media.urls.map((u) => (
-              <InlineMedia key={u.slice(0, 80)} url={u} t={t} maxWidth={mediaWidth} />
+              <InlineMedia key={u.slice(0, 80)} url={u} t={t} maxWidth={mediaWidth} look={look} />
             ))}
             {m.attachments.map((a, i) => (
-              <AttachmentView key={a.url + i} a={a} t={t} maxWidth={mediaWidth} blur={false} />
+              <AttachmentView key={a.url + i} a={a} t={t} maxWidth={mediaWidth} look={look} />
             ))}
-            {m.editedAt && !m.pending ? <Text style={{ color: t.c.textFaint, fontSize: t.f(11) }}>(edited)</Text> : null}
+            {m.editedAt && !m.pending ? (
+              history?.length ? (
+                <Text
+                  style={{ color: t.c.accent, fontSize: t.f(11) }}
+                  onPress={() =>
+                    Alert.alert(
+                      "Edit history",
+                      [...history.map((h, i) => `${i + 1}. ${h.at ? timeOf(h.at, clock24) + "  " : ""}${h.content || "(no text)"}`), `Now: ${m.content}`].join("\n\n")
+                    )
+                  }
+                  accessibilityRole="button"
+                >
+                  (edited · {history.length} earlier {history.length === 1 ? "version" : "versions"})
+                </Text>
+              ) : (
+                <Text style={{ color: t.c.textFaint, fontSize: t.f(11) }}>(edited)</Text>
+              )
+            ) : null}
             <Reactions m={m} t={t} onToggle={onToggleReaction} onAdd={onAddReaction} />
             {m.failed ? (
               <Text style={{ color: t.c.danger, fontSize: t.f(12.5), marginTop: t.s(2) }}>

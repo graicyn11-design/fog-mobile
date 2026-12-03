@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useTheme } from "../lib/theme/useTheme";
 import { Icon, type IconName } from "./ui";
+import { pluginOn } from "../lib/fog";
 
 export interface SheetAction {
   label: string;
@@ -27,7 +28,7 @@ export function Sheet({ visible, onClose, header, actions }: { visible: boolean;
   }, [visible, y]);
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
+    <Modal visible={visible} transparent animationType={pluginOn("reduceMotion") ? "none" : "fade"} onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
       <Pressable style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.45)" }} onPress={onClose} accessibilityLabel="Close menu" />
       <Animated.View
         style={{

@@ -5,6 +5,7 @@ import { Image } from "expo-image";
 import type { ComponentProps, ReactNode } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
 
+import { useFog } from "../lib/fog";
 import { useTheme } from "../lib/theme/useTheme";
 import { hueColor, initials } from "../lib/util/format";
 
@@ -18,13 +19,17 @@ export function Icon({ name, size = 22, color, style }: { name: IconName; size?:
 export function Avatar({ name, url, size = 40, square = false }: { name: string; url?: string; size?: number; square?: boolean }) {
   const t = useTheme();
   const px = t.s(size);
-  const radius = square ? px * 0.3 : px / 2;
+  // Fog Client: Square Avatars and Monochrome Letter Avatars.
+  const squareOn = useFog((s) => !!s.enabled.squareAvatars);
+  const squarePct = useFog((s) => Number(s.options.squareAvatars?.radius ?? 28));
+  const mono = useFog((s) => !!s.enabled.monoAvatars);
+  const radius = square ? px * 0.3 : squareOn ? (px * squarePct) / 100 : px / 2;
   if (url) {
     return <Image source={{ uri: url }} style={{ width: px, height: px, borderRadius: radius, backgroundColor: t.c.surfaceAlt }} contentFit="cover" transition={120} />;
   }
   return (
-    <View style={{ width: px, height: px, borderRadius: radius, backgroundColor: hueColor(name, t.c.dark), alignItems: "center", justifyContent: "center" }}>
-      <Text style={{ color: "#fff", fontWeight: "700", fontSize: px * 0.38 }} allowFontScaling={false}>
+    <View style={{ width: px, height: px, borderRadius: radius, backgroundColor: mono ? t.c.surfaceAlt : hueColor(name, t.c.dark), alignItems: "center", justifyContent: "center" }}>
+      <Text style={{ color: mono ? t.c.textMuted : "#fff", fontWeight: "700", fontSize: px * 0.38 }} allowFontScaling={false}>
         {initials(name)}
       </Text>
     </View>

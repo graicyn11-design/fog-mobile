@@ -1,7 +1,11 @@
 // Light formatting for message text: links, `code`, **bold**, *italic*, ~~strike~~ and @mentions.
 // Deliberately small; anything it doesn't recognise is shown as plain text.
 
+import { router } from "expo-router";
 import { Linking, Text, type TextStyle } from "react-native";
+
+import { useFog } from "../lib/fog";
+import { inviteCodeOf } from "../lib/invites";
 
 import type { Theme } from "../lib/theme/useTheme";
 
@@ -39,16 +43,40 @@ export const isJumboEmoji = (s: string) => {
   return /^(?:\p{Extended_Pictographic}|\p{Emoji_Component}|‍|️|\s)+$/u.test(t) && [...t.replace(/\s/g, "")].filter((c) => /\p{Extended_Pictographic}/u.test(c)).length <= 6;
 };
 
+const EMOJI_RUN = /((?:\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic}|\p{Emoji_Modifier})*)+)/u;
+
 export function MessageText({ content, t, style, myName }: { content: string; t: Theme; style?: TextStyle; myName?: string }) {
+  // Fog Client: Jumbo Emoji and Mention Pills.
+  const jumboOn = useFog((s) => !!s.enabled.jumboEmoji);
+  const jumboSize = useFog((s) => Number(s.options.jumboEmoji?.size ?? 1.6));
+  const pills = useFog((s) => !!s.enabled.mentionPill);
   const jumbo = isJumboEmoji(content);
-  const base: TextStyle = { color: t.c.text, fontSize: t.f(jumbo ? 34 : 15, true), lineHeight: t.f(jumbo ? 42 : 21, true), ...style };
+  const big = jumbo ? Math.max(34, jumboOn ? 15 * jumboSize * 1.5 : 34) : 15;
+  const base: TextStyle = { color: t.c.text, fontSize: t.f(big, true), lineHeight: t.f(big + (jumbo ? 8 : 6), true), ...style };
+  const emojiSized = (text: string, key: number | string) =>
+    !jumboOn || jumbo
+      ? text
+      : text.split(EMOJI_RUN).map((part, j) =>
+          j % 2 ? (
+            <Text key={`${key}-${j}`} style={{ fontSize: base.fontSize! * jumboSize, lineHeight: base.fontSize! * jumboSize * 1.2 }}>
+              {part}
+            </Text>
+          ) : (
+            part
+          )
+        );
   return (
     <Text style={base}>
       {tokenize(content).map((tok, i) => {
         switch (tok.kind) {
           case "link":
             return (
-              <Text key={i} style={{ color: t.c.accent, textDecorationLine: "underline" }} onPress={() => Linking.openURL(tok.text).catch(() => {})} suppressHighlighting={false}>
+              <Text key={i} style={{ color: t.c.accent, textDecorationLine: "underline" }} onPress={() => {
+                  // Flackle invites open in the app instead of the browser.
+                  const code = inviteCodeOf(tok.text);
+                  if (code) router.push({ pathname: "/invite/[code]", params: { code } });
+                  else Linking.openURL(tok.text).catch(() => {});
+                }} suppressHighlighting={false}>
                 {tok.text}
               </Text>
             );
@@ -67,13 +95,19 @@ export function MessageText({ content, t, style, myName }: { content: string; t:
           case "mention": {
             const me = !!myName && tok.text.slice(1).toLowerCase() === myName.toLowerCase();
             return (
-              <Text key={i} style={{ color: me ? t.c.warning : t.c.accent, fontWeight: "600", backgroundColor: me ? t.c.mention : undefined }}>
-                {tok.text}
+              <Text
+                key={i}
+                style={{
+                  color: me ? t.c.warning : t.c.accent, fontWeight: "600",
+                  backgroundColor: pills ? (me ? "rgba(245,184,74,0.22)" : t.c.accent + "2e") : me ? t.c.mention : undefined,
+                }}
+              >
+                {pills ? `\u2009${tok.text}\u2009` : tok.text}
               </Text>
             );
           }
           default:
-            return tok.text;
+            return emojiSized(tok.text, i);
         }
       })}
     </Text>

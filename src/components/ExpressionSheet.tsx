@@ -15,6 +15,7 @@ import { useTheme } from "../lib/theme/useTheme";
 import { EmojiGrid } from "./EmojiPicker";
 import { GifStar } from "./GifStar";
 import { Button, EmptyState, Icon } from "./ui";
+import { pluginOn } from "../lib/fog";
 
 export type ExpressionTab = "emoji" | "gif";
 
@@ -174,7 +175,7 @@ export function ExpressionSheet({
   );
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
+    <Modal visible={visible} transparent animationType={pluginOn("reduceMotion") ? "none" : "slide"} onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
       <Pressable style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.4)" }} onPress={onClose} accessibilityLabel="Close" />
       <View
         style={{

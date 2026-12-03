@@ -28,7 +28,8 @@ function fromItem(r: any, i: number): Gif | null {
     const pick = (size: string) => r.file?.[size]?.gif ?? r.file?.[size]?.webp;
     const full = pick("md") ?? pick("hd") ?? pick("sm");
     const prev = pick("sm") ?? pick("xs") ?? full;
-    if (full?.url) return { id, url: full.url, preview: prev?.url ?? full.url, width: num(full.width), height: num(full.height) };
+    const video = r.file?.md?.mp4?.url ?? r.file?.hd?.mp4?.url;
+    if (full?.url) return { id, url: full.url, preview: prev?.url ?? full.url, width: num(full.width), height: num(full.height), videoUrl: str(video) };
   }
   // Plain shapes
   const url = str(r.url) ?? str(r.gif_url) ?? str(r.gif) ?? str(r.src) ?? str(r.media_url) ?? str(r.original_url);

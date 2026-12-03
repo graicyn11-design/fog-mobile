@@ -17,7 +17,9 @@ import {
   type Frame,
   type Gif,
   type Id,
+  type InviteInfo,
   type LocalFile,
+  type MediaRef,
   type MessagePage,
   type Scope,
   type Uploaded,
@@ -91,9 +93,14 @@ export class LiveBackend implements Backend {
     return { messages, hasMore };
   }
 
-  send(scope: Scope, content: string, nonce: string, replyTo?: Id, attachments?: Uploaded[]) {
+  send(scope: Scope, content: string, nonce: string, replyTo?: Id, attachments?: Uploaded[], media?: MediaRef[]) {
     // CONFIRMED payload shape from flackle.com/app.
     const extra: Record<string, unknown> = replyTo ? { reply_to_message_id: replyTo } : {};
+    // A GIF from the picker: the link as the text plus media: [{ url, width, height, video_url }],
+    // which is what makes Flackle show it as a GIF instead of a link.
+    if (media?.length) {
+      extra.media = media.map((g) => ({ url: g.url, width: g.width, height: g.height, ...(g.videoUrl ? { video_url: g.videoUrl } : {}) }));
+    }
     if (attachments?.length) {
       extra.attachments = attachments.map((a) => {
         const r: any = a.raw ?? {};
@@ -162,6 +169,29 @@ export class LiveBackend implements Backend {
     return liveGifs(this.rest, query);
   }
 
+  // CONFIRMED from flackle.com/app: GET /api/server-invites/{code} → { code, server_id,
+  // server_name, server_icon_url, server_banner_url, approx_member_count, approx_presence_count };
+  // POST …/accept joins → { server: { id }, landing_channel_id }.
+  async inviteInfo(code: string): Promise<InviteInfo> {
+    const j: any = await this.rest.request(`/api/server-invites/${encodeURIComponent(code)}`);
+    return {
+      code: String(j.code ?? code),
+      serverId: String(j.server_id ?? j.server?.id ?? ""),
+      name: String(j.server_name ?? j.server?.name ?? "A Flackle server"),
+      iconUrl: j.server_icon_url ?? j.server?.icon_url ?? undefined,
+      bannerUrl: j.server_banner_url ?? j.invite_style?.banner_url ?? undefined,
+      members: typeof j.approx_member_count === "number" ? j.approx_member_count : undefined,
+      online: typeof j.approx_presence_count === "number" ? j.approx_presence_count : undefined,
+    };
+  }
+
+  async joinInvite(code: string) {
+    const res = await this.rest.raw(`/api/server-invites/${encodeURIComponent(code)}/accept`, { method: "POST" });
+    const j: any = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(j?.error || (res.status === 404 || res.status === 410 ? "This invite is invalid or has expired." : "Couldn't join this server."));
+    return { serverId: String(j?.server?.id ?? j?.server_id ?? ""), channelId: j?.landing_channel_id != null ? String(j.landing_channel_id) : undefined };
+  }
+
   // CONFIRMED from flackle.com/app: GET /api/gifs → { saved: [...] }; POST /api/gifs/save with
   // the GIF and folder_id; POST /api/gifs/unsave with { folder_id, url }.
   async savedGifs(): Promise<Gif[]> {
@@ -172,7 +202,8 @@ export class LiveBackend implements Backend {
       .map((g) => ({
         id: g.url,
         url: g.url,
-        preview: g.previewUrl ?? g.preview_url ?? g.url,
+        preview: g.preview_url ?? g.previewUrl ?? g.url,
+        videoUrl: g.video_url ?? g.videoUrl,
         width: typeof g.width === "number" ? g.width : undefined,
         height: typeof g.height === "number" ? g.height : undefined,
         folderId: g.folder_id ?? null,
@@ -183,7 +214,9 @@ export class LiveBackend implements Backend {
     if (on) {
       await this.rest.call("/api/gifs/save", {
         method: "POST",
-        body: JSON.stringify({ url: gif.url, width: gif.width, height: gif.height, previewUrl: gif.preview || gif.url, folder_id: gif.folderId ?? null }),
+        body: JSON.stringify({
+          url: gif.url, preview_url: gif.preview || gif.url, video_url: gif.videoUrl, width: gif.width, height: gif.height, folder_id: gif.folderId ?? null,
+        }),
       });
     } else {
       await this.rest.call("/api/gifs/unsave", { method: "POST", body: JSON.stringify({ folder_id: gif.folderId ?? null, url: gif.url }) });

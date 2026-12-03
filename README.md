@@ -17,6 +17,7 @@ Every push to `main` builds both apps on GitHub and, if the Android build opens 
   - replies show who and what they answer. Tap that line to jump to the original message.
   - live messages use Flackle's own socket, opened the same way flackle.com/app opens it (a one-time ticket from your session). If that can't connect within 25 seconds, the app falls back to Flackle's web app running out of sight. **You → Diagnostics** shows which one is in use.
 - **GIFs:** the smiley button in the message box opens Emoji and GIFs tabs with GIF search. GIF links in messages play inline. Tap the ☆ on any GIF to save it; your saved GIFs are under **Saved** in the picker and are the same list as on flackle.com.
+- **Invites:** flackle.com/invite links show as cards with the server's picture, name and who's online. **Join** joins right in the app and opens the server. On Android, invite links from other apps can open in Flackle too.
 - **Photos and GIFs full screen:** tap one to open it. Pinch or double-tap to zoom, drag to look around, swipe down to close.
 - **Photos and files:** send from your library, the camera or Files, with a preview first and upload progress.
 - **Reactions:** quick reactions on long press, a full emoji picker, and tap a reaction to add or remove yours.
@@ -32,6 +33,9 @@ Every push to `main` builds both apps on GitHub and, if the Android build opens 
   - 24-hour time
   - Return-to-send
   - haptics
+- **Fog Client** (Settings → Fog Client), like Vencord in Discord's settings:
+  - **Plugins:** 26 of Fog Client's plugins rebuilt for phones, each with an on/off switch and its own options. They include Message Logger, Silent Typing, Hide Typing Indicator, Double-Tap Actions, Jump to Present, Keyword Highlight, Jumbo Emoji, Mention Pills, Full Timestamps, Case Changer, Caps-Lock Guard, Clear URLs, Text Replace, Streamer Mode, Click to Reveal Images, Text-Only Mode, Pause GIFs, Accent Color, Square Avatars, Rounded Images, Extra Dim, Chat Background and Reduce Motion.
+  - **Themes:** Fog Client's 26 themes, converted from its CSS.
 - **Demo mode** lets you try everything with pretend data.
 
 ## Run it from source

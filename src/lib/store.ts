@@ -17,6 +17,7 @@ import {
   type Frame,
   type Id,
   type LocalFile,
+  type MediaRef,
   type Message,
   type Reaction,
   type Scope,
@@ -25,6 +26,7 @@ import {
   type Uploaded,
   type User,
 } from "./flackle/types";
+import { opt, pluginOn, transformOutgoing } from "./fog";
 import { toast } from "./toast";
 import { isPendingId, newNonce, pendingId } from "./util/ids";
 
@@ -100,7 +102,7 @@ interface Store {
   refreshChat(key: ScopeKey): Promise<void>;
   /** Catches up on everything missed while the app was away (or the connection was down). */
   resync(): void;
-  send(scope: Scope, text: string, replyTo?: Message, files?: LocalFile[]): void;
+  send(scope: Scope, text: string, replyTo?: Message, files?: LocalFile[], media?: MediaRef[]): void;
   toggleReaction(scope: Scope, msg: Message, emoji: string): void;
   retry(msg: Message): void;
   discard(msg: Message): void;
@@ -211,7 +213,13 @@ export const useChat = create<Store>()((set, get) => {
     for (const k of keys) {
       const old = get().chats[k]?.messages.find((m) => m.id === id);
       if (!old || old.content === content) continue;
-      patchChat(k, (c) => ({ messages: c.messages.map((m) => (m.id === id ? { ...m, content, editedAt: Date.now() } : m)) }));
+      // Message Logger keeps what it said before.
+      const keep = pluginOn("messageLogger") && opt<boolean>("messageLogger", "edits");
+      patchChat(k, (c) => ({
+        messages: c.messages.map((m) =>
+          m.id === id ? { ...m, content, editedAt: Date.now(), editHistory: keep ? [...(m.editHistory ?? []), { content: m.content, at: m.editedAt ?? m.createdAt }] : m.editHistory } : m
+        ),
+      }));
     }
   };
 
@@ -220,7 +228,10 @@ export const useChat = create<Store>()((set, get) => {
     for (const k of keys) {
       const chat = get().chats[k];
       if (!chat || !chat.messages.some((m) => ids.includes(m.id))) continue;
-      patchChat(k, (c) => ({ messages: c.messages.filter((m) => !ids.includes(m.id)) }));
+      // Message Logger keeps deleted messages on screen, marked as deleted.
+      if (pluginOn("messageLogger") && opt<boolean>("messageLogger", "deleted"))
+        patchChat(k, (c) => ({ messages: c.messages.map((m) => (ids.includes(m.id) && !isPendingId(m.id) ? { ...m, deleted: true } : m)) }));
+      else patchChat(k, (c) => ({ messages: c.messages.filter((m) => !ids.includes(m.id)) }));
     }
   };
 
@@ -305,7 +316,7 @@ export const useChat = create<Store>()((set, get) => {
       return;
     }
     scheduleAckTimeout(key, nonce);
-    b.send(scope, msg.content, nonce, msg.replyTo?.messageId, done);
+    b.send(scope, msg.content, nonce, msg.replyTo?.messageId, done, msg.media);
   };
 
   const scheduleAckTimeout = (key: ScopeKey, nonce: string) => {
@@ -460,9 +471,15 @@ export const useChat = create<Store>()((set, get) => {
           const connects = !oldestOnPage || (!!newestCached && compareIds(newestCached, oldestOnPage) >= 0);
           let merged: Message[] = connects && oldestOnPage ? real.filter((m) => compareIds(m.id, oldestOnPage) < 0) : [];
           for (const m of page.messages) merged = upsert(merged, m);
+          // Message Logger: messages that vanished from the page while the app was away were deleted.
+          if (connects && oldestOnPage && newestOnPage && pluginOn("messageLogger") && opt<boolean>("messageLogger", "deleted")) {
+            for (const m of real) {
+              if (!pageIds.has(m.id) && compareIds(m.id, oldestOnPage) >= 0 && compareIds(m.id, newestOnPage) <= 0) merged = upsert(merged, { ...m, deleted: true });
+            }
+          }
           // Keep live arrivals newer than the page, and sends still on their way.
           for (const m of cur.messages) {
-            if (isPendingId(m.id) || (!pageIds.has(m.id) && newestOnPage && compareIds(m.id, newestOnPage) > 0)) merged = upsert(merged, m);
+            if (isPendingId(m.id) || (!pageIds.has(m.id) && (m.deleted || (newestOnPage && compareIds(m.id, newestOnPage) > 0)))) merged = upsert(merged, m);
           }
           return { messages: merged, hasMore: connects ? cur.hasMore || page.hasMore : page.hasMore, error: undefined };
         });
@@ -485,7 +502,7 @@ export const useChat = create<Store>()((set, get) => {
           // Keep pending sends, live arrivals newer than the page, and logger-kept deletes.
           const pageIds = new Set(page.messages.map((m) => m.id));
           const newest = page.messages[page.messages.length - 1]?.id;
-          const extra = c.messages.filter((m) => !pageIds.has(m.id) && (isPendingId(m.id) || (newest && compareIds(m.id, newest) > 0)));
+          const extra = c.messages.filter((m) => !pageIds.has(m.id) && (isPendingId(m.id) || m.deleted || (newest && compareIds(m.id, newest) > 0)));
           let merged = page.messages;
           for (const m of extra) merged = upsert(merged, m);
           return { messages: merged, hasMore: page.hasMore, loading: false, loadedOnce: true };
@@ -513,10 +530,11 @@ export const useChat = create<Store>()((set, get) => {
       }
     },
 
-    send(scope, text, replyTo, files) {
+    send(scope, text, replyTo, files, media) {
       const b = get().backend;
       if (!b) return;
-      const content = text;
+      // Fog Client's sending plugins (Case Changer, Clear URLs, Text Replace); a GIF is left as is.
+      const content = media?.length ? text : transformOutgoing(text);
       const nonce = newNonce();
       const key = scopeKey(scope);
       const me = get().me ?? { id: "me", username: "you", displayName: "You" };
@@ -524,6 +542,7 @@ export const useChat = create<Store>()((set, get) => {
         id: pendingId(nonce), nonce, scope: key, author: me, content, createdAt: Date.now(), pending: true,
         attachments: (files ?? []).map((f) => ({ url: f.uri, name: f.name, contentType: f.mimeType, width: f.width, height: f.height, progress: 0 })),
         localFiles: files?.length ? files : undefined,
+        media: media?.length ? media : undefined,
         replyTo: replyTo
           ? {
               messageId: replyTo.id, authorId: replyTo.author.id, authorName: replyTo.author.displayName, authorAvatarUrl: replyTo.author.avatarUrl,
@@ -560,7 +579,7 @@ export const useChat = create<Store>()((set, get) => {
     },
 
     edit(scope, id, text) {
-      const content = text;
+      const content = transformOutgoing(text);
       const key = scopeKey(scope);
       patchChat(key, (c) => ({ messages: c.messages.map((m) => (m.id === id ? { ...m, content, editedAt: Date.now() } : m)) }));
       get().backend?.edit(scope, id, content);
@@ -574,6 +593,7 @@ export const useChat = create<Store>()((set, get) => {
     },
 
     typingPing(scope, on) {
+      if (pluginOn("silentTyping")) return; // Fog Client: Silent Typing
       get().backend?.typing(scope, on);
     },
 

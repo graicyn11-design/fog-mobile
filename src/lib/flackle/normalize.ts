@@ -173,6 +173,21 @@ function toReplyRef(id: string, r: J | null): ReplyRef {
   };
 }
 
+/** Flackle sends edit_history with messages; accepts a list of strings or of { content, edited_at }. */
+function toEditHistory(h: unknown): { content: string; at?: number }[] | undefined {
+  if (!Array.isArray(h) || !h.length) return undefined;
+  const out = h
+    .map((e: any) =>
+      typeof e === "string"
+        ? { content: e }
+        : e && typeof e === "object" && typeof (e.content ?? e.old_content ?? e.previous_content) === "string"
+          ? { content: String(e.content ?? e.old_content ?? e.previous_content), at: first(toTime(e.edited_at), toTime(e.created_at), toTime(e.at)) }
+          : null
+    )
+    .filter((e): e is { content: string; at?: number } => !!e);
+  return out.length ? out : undefined;
+}
+
 /** confirmed: id, content, sender{display_name, username}, is_deleted, channel_id / conversation_id. */
 export function toMessage(m: J, scope: ScopeKey): Message {
   const id = String(m.id);
@@ -188,6 +203,7 @@ export function toMessage(m: J, scope: ScopeKey): Message {
     attachments: toAttachments(m),
     reactions: toReactions(m.reactions ?? m.reaction_counts),
     replyTo: replyId ? toReplyRef(replyId, reply && typeof reply === "object" ? reply : null) : undefined,
+    editHistory: toEditHistory(m.edit_history ?? m.editHistory),
   };
 }
 

@@ -4,7 +4,9 @@
 import { useMemo } from "react";
 import { PixelRatio, useColorScheme, useWindowDimensions } from "react-native";
 
+import { useFog } from "../fog";
 import { useSettings } from "../settings";
+import { fogThemes } from "./fogThemes";
 import { themes, type Palette } from "./themes";
 
 export interface Theme {
@@ -30,10 +32,17 @@ export function useTheme(): Theme {
   const lightTheme = useSettings((s) => s.lightTheme);
   const textSize = useSettings((s) => s.textSize);
   const compact = useSettings((s) => s.compact);
+  // Fog Client: its themes and the Accent Color plugin.
+  const fogTheme = useFog((s) => s.theme);
+  const accentOn = useFog((s) => !!s.enabled.accentColor);
+  const accent = useFog((s) => (s.options.accentColor?.color as string | undefined) ?? "#6c8cff");
 
   return useMemo(() => {
-    const id = followSystem && scheme === "light" ? lightTheme : themeId;
-    const c = themes[id] ?? themes.dark;
+    const light = followSystem && scheme === "light";
+    const id = light ? lightTheme : themeId;
+    const fog = !light && fogTheme ? fogThemes.find((x) => x.id === fogTheme)?.palette : undefined;
+    let c = fog ?? themes[id] ?? themes.dark;
+    if (accentOn && accent) c = { ...c, accent, onAccent: "#ffffff" };
     // 390pt is a typical phone width. Small phones shrink a little, big ones grow a little,
     // tablets stay at 1:1 and use the extra room for a split layout instead.
     const shortSide = Math.min(width, height);
@@ -48,5 +57,5 @@ export function useTheme(): Theme {
       wide: width >= 720,
       compact,
     };
-  }, [width, height, scheme, themeId, followSystem, lightTheme, textSize, compact]);
+  }, [width, height, scheme, themeId, followSystem, lightTheme, textSize, compact, fogTheme, accentOn, accent]);
 }

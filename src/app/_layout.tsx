@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { InAppBanner, NotificationRouter } from "../components/Banner";
 import { SocketHost } from "../components/SocketHost";
+import { FogDim } from "../components/FogDim";
 import { ImageViewer } from "../components/ImageViewer";
 import { IncomingCallCard, VoiceHost } from "../components/Voice";
 import { useAuth } from "../lib/auth";
@@ -85,6 +86,7 @@ export default function RootLayout() {
       <InAppBanner />
       <IncomingCallCard />
       <ImageViewer />
+      <FogDim />
       {Platform.OS !== "web" ? <NotificationRouter /> : null}
       <Toast />
     </ThemeProvider>

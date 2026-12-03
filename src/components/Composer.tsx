@@ -2,9 +2,10 @@ import * as DocumentPicker from "expo-document-picker";
 import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
 import { useEffect, useRef, useState } from "react";
-import { Platform, Pressable, ScrollView, Text, TextInput, View, type TextInputInstance } from "react-native";
+import { Alert, Platform, Pressable, ScrollView, Text, TextInput, View, type TextInputInstance } from "react-native";
 
-import type { LocalFile, Message, Scope } from "../lib/flackle/types";
+import type { Gif, LocalFile, Message, Scope } from "../lib/flackle/types";
+import { looksLikeShouting } from "../lib/fog";
 import { useSettings } from "../lib/settings";
 import { useChat } from "../lib/store";
 import { useTheme } from "../lib/theme/useTheme";
@@ -120,13 +121,22 @@ export function Composer({
     selection.current = { start: start + e.length, end: start + e.length };
   };
 
-  const sendGif = (url: string) => {
-    send(scope, url, mode?.kind === "reply" ? mode.target : undefined);
+  const sendGif = (g: Gif) => {
+    // Sent like Flackle's own picker: the link, plus the GIF's size so everyone sees a GIF.
+    send(scope, g.url, mode?.kind === "reply" ? mode.target : undefined, undefined, [{ url: g.url, width: g.width, height: g.height, videoUrl: g.videoUrl }]);
     onCancelMode();
   };
 
-  const submit = () => {
+  const submit = (confirmed = false) => {
     const v = text.trim();
+    // Fog Client: Caps-Lock Guard.
+    if (!confirmed && looksLikeShouting(v)) {
+      Alert.alert("Send in all caps?", "This whole message is in capital letters.", [
+        { text: "Keep editing", style: "cancel" },
+        { text: "Send", onPress: () => submit(true) },
+      ]);
+      return;
+    }
     if (mode?.kind === "edit") {
       if (v && v !== mode.target.content) edit(scope, mode.target.id, v);
     } else {
@@ -212,7 +222,7 @@ export function Composer({
           placeholderTextColor={t.c.textFaint}
           multiline
           submitBehavior={enterSends ? "submit" : "newline"}
-          onSubmitEditing={enterSends ? submit : undefined}
+          onSubmitEditing={enterSends ? () => submit() : undefined}
           returnKeyType={enterSends ? "send" : "default"}
           style={{
             flex: 1,
@@ -240,7 +250,7 @@ export function Composer({
         ) : null}
         </View>
         <Pressable
-          onPress={submit}
+          onPress={() => submit()}
           disabled={!canSend}
           accessibilityLabel={mode?.kind === "edit" ? "Save edit" : "Send"}
           style={({ pressed }) => ({
@@ -268,7 +278,7 @@ export function Composer({
         initialTab={expr ?? "emoji"}
         onClose={() => setExpr(null)}
         onEmoji={insertEmoji}
-        onGif={(g) => sendGif(g.url)}
+        onGif={(g) => sendGif(g)}
       />
     </View>
   );

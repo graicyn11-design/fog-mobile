@@ -6,9 +6,11 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Avatar, Button, Icon, type IconName } from "../../components/ui";
 import { VoiceBar } from "../../components/Voice";
 import { useAuth } from "../../lib/auth";
+import { PLUGINS, useFog } from "../../lib/fog";
 import { setBackgroundCheck } from "../../lib/backgroundCheck";
 import { useSettings, type Settings } from "../../lib/settings";
 import { useChat } from "../../lib/store";
+import { fogThemes } from "../../lib/theme/fogThemes";
 import { themeIds, themes, type ThemeId } from "../../lib/theme/themes";
 import { useTheme } from "../../lib/theme/useTheme";
 
@@ -124,6 +126,27 @@ function ThemePicker({ k, light }: { k: "theme" | "lightTheme"; light?: boolean 
   );
 }
 
+/** Fog Client lives here, like Vencord in Discord's settings. */
+function FogSection() {
+  const t = useTheme();
+  const router = useRouter();
+  const enabled = useFog((s) => s.enabled);
+  const themeId = useFog((s) => s.theme);
+  const on = PLUGINS.filter((p) => enabled[p.id]).length;
+  const themeName = themeId ? fogThemes.find((x) => x.id === themeId)?.palette.name : undefined;
+  return (
+    <Section title="Fog Client">
+      <Row
+        icon="extension-puzzle-outline"
+        label="Plugins"
+        note={on ? `${on} of ${PLUGINS.length} on` : `${PLUGINS.length} plugins from Fog Client, all off`}
+        onPress={() => router.push("/fog/plugins")}
+      />
+      <Row icon="color-palette-outline" label="Themes" note={themeName ?? `Default · ${fogThemes.length} Fog themes available`} onPress={() => router.push("/fog/themes")} />
+    </Section>
+  );
+}
+
 function TextSize() {
   const t = useTheme();
   const size = useSettings((s) => s.textSize);
@@ -232,6 +255,8 @@ export default function YouTab() {
             </>
           ) : null}
         </Section>
+
+        <FogSection />
 
         <Section title="Account">
           {mode === "live" ? (

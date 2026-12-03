@@ -1,6 +1,6 @@
-export function timeOf(t: number, clock24: boolean): string {
+export function timeOf(t: number, clock24: boolean, seconds = false): string {
   const d = new Date(t);
-  const h = d.getHours(), m = String(d.getMinutes()).padStart(2, "0");
+  const h = d.getHours(), m = String(d.getMinutes()).padStart(2, "0") + (seconds ? `:${String(d.getSeconds()).padStart(2, "0")}` : "");
   if (clock24) return `${String(h).padStart(2, "0")}:${m}`;
   return `${((h + 11) % 12) + 1}:${m} ${h < 12 ? "AM" : "PM"}`;
 }

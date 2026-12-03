@@ -13,6 +13,7 @@ import { gifFromUrl, isGifUrl } from "../lib/savedGifs";
 import { toast } from "../lib/toast";
 import { GifStar } from "./GifStar";
 import { Icon } from "./ui";
+import { pluginOn } from "../lib/fog";
 
 interface ViewerStore {
   url: string | null;
@@ -200,7 +201,7 @@ export function ImageViewer() {
   const canOpen = !url.startsWith("data:");
 
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={close} statusBarTranslucent supportedOrientations={["portrait", "landscape"]}>
+    <Modal visible transparent animationType={pluginOn("reduceMotion") ? "none" : "fade"} onRequestClose={close} statusBarTranslucent supportedOrientations={["portrait", "landscape"]}>
       <StatusBar barStyle="light-content" />
       <Animated.View style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0, backgroundColor: "#000", opacity: bgOpacity }} />
       <View style={{ flex: 1 }} {...responder.panHandlers}>

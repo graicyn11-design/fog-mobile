@@ -86,6 +86,7 @@ export function VoiceHost() {
         mediaPlaybackRequiresUserAction={false}
         mediaCapturePermissionGrantType="grant"
         setSupportMultipleWindows={false}
+        androidLayerType="hardware"
         style={{ flex: 1, backgroundColor: t.c.bg }}
       />
     </View>

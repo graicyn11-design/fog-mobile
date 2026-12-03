@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Animated, Pressable, Text, View } from "react-native";
 
 import { useAuth } from "../lib/auth";
+import { useFog } from "../lib/fog";
 import type { ScopeKey } from "../lib/flackle/types";
 import { useChat } from "../lib/store";
 import { useTheme } from "../lib/theme/useTheme";
@@ -33,6 +34,8 @@ function Dots({ color }: { color: string }) {
 export function TypingRow({ scopeKey }: { scopeKey: ScopeKey }) {
   const t = useTheme();
   const typing = useChat((s) => s.typing[scopeKey]);
+  const hidden = useFog((s) => !!s.enabled.hideTyping); // Fog Client: Hide Typing Indicator
+  const anonymous = useFog((s) => !!s.enabled.privacy && s.options.privacy?.names !== false);
   const [now, setNow] = useState(Date.now());
   const names = Object.values(typing ?? {}).filter((u) => u.until > now).map((u) => u.name);
 
@@ -43,8 +46,9 @@ export function TypingRow({ scopeKey }: { scopeKey: ScopeKey }) {
     return () => clearInterval(id);
   }, [names.length]);
 
-  if (!names.length) return null;
-  const label = names.length === 1 ? `${names[0]} is typing` : names.length === 2 ? `${names[0]} and ${names[1]} are typing` : "Several people are typing";
+  if (!names.length || hidden) return null;
+  const who = anonymous ? names.map(() => "Someone") : names;
+  const label = who.length === 1 ? `${who[0]} is typing` : who.length === 2 ? `${who[0]} and ${who[1]} are typing` : "Several people are typing";
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: t.s(8), paddingHorizontal: t.s(16), paddingVertical: t.s(4), backgroundColor: t.c.bg }}>
       <Dots color={t.c.textMuted} />
