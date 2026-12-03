@@ -3,17 +3,25 @@ name: Build Flackle
 # Builds an installable Android APK and an unsigned iOS IPA. The APK is opened on an Android
 # emulator first; a release is only published if the app launches and stays open.
 # Uploading source.zip through the website replaces the source with its contents.
+# Run it by hand with "ios_for_release" set to a release tag (such as v1.2.0-build4) to build only
+# the iPhone file and add it to that release, for when no Mac build machine was free.
 
 on:
   push:
     branches: [main]
+    paths-ignore: [".github/**"]
   workflow_dispatch:
+    inputs:
+      ios_for_release:
+        description: "Build only the iPhone file and add it to this release tag"
+        required: false
+        default: ""
 
 permissions:
   contents: write
 
 concurrency:
-  group: build-${{ github.ref }}
+  group: build-${{ github.ref }}-${{ inputs.ios_for_release || 'full' }}
   cancel-in-progress: true
 
 jobs:
@@ -42,6 +50,7 @@ jobs:
 
   android:
     needs: unpack
+    if: ${{ !inputs.ios_for_release }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
     steps:
@@ -155,8 +164,34 @@ jobs:
         run: |
           TAG="v1.2.0-build${{ github.run_number }}"
           cat > notes.md <<'EOF'
-          **Android:** download `Flackle.apk` on your phone and open it. Allow installs from your browser or Files app if Android asks. This build was opened on an Android emulator before publishing.
+          **Android:** download `Flackle.apk` on your phone and open it. Allow installs from your browser or Files app if Android asks. It installs over an older Flackle and keeps you signed in. This build was opened on an Android emulator before publishing.
 
           **iPhone:** `Flackle-unsigned.ipa` isn't signed by Apple, so it needs a sideloading app such as AltStore, SideStore or Sideloadly, which signs it with your own Apple ID. With a free Apple ID the app must be refreshed every 7 days.
           EOF
-          gh release create "$TAG" out/* --repo "${{ github.repository }}" --title "Flackle 1.2.0 (build ${{ github.run_number }})" --notes-file notes.md --latest
+          if [ ! -f out/Flackle-unsigned.ipa ]; then
+            printf '\n_The iPhone file is still to come: no Mac build machine was free for this build._\n' >> notes.md
+          fi
+          if gh release view "$TAG" --repo "${{ github.repository }}" > /dev/null 2>&1; then
+            gh release upload "$TAG" out/* --clobber --repo "${{ github.repository }}"
+          else
+            gh release create "$TAG" out/* --repo "${{ github.repository }}" --title "Flackle 1.2.0 (build ${{ github.run_number }})" --notes-file notes.md --latest
+          fi
+
+  attach-ios:
+    needs: ios
+    if: ${{ inputs.ios_for_release && needs.ios.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Flackle-ios
+      - name: Add the iPhone file to the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.ios_for_release }}
+        run: |
+          gh release upload "$TAG" Flackle-unsigned.ipa --clobber --repo "${{ github.repository }}"
+          gh release view "$TAG" --repo "${{ github.repository }}" --json body --jq .body \
+            | grep -v 'The iPhone file is still to come' > notes.md
+          gh release edit "$TAG" --notes-file notes.md --repo "${{ github.repository }}"
