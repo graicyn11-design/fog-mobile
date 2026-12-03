@@ -1,0 +1,257 @@
+// Demo mode: a pretend Flackle with invented servers, people and messages, so every screen can be
+// tried without an account. It emits the same frame types as the real socket, so the live code
+// paths (acks, edits, deletes, typing) get exercised too.
+
+import { frames } from "../flackle/endpoints";
+import type { Backend, Channel, ConnectionState, Conversation, Frame, Id, LocalFile, Message, MessagePage, Scope, Server, Uploaded, User } from "../flackle/types";
+import { scopeKey } from "../flackle/types";
+
+const me: User = { id: "1000", username: "you", displayName: "You" };
+const people: User[] = [
+  { id: "1001", username: "marlowe", displayName: "Marlowe" },
+  { id: "1002", username: "juniper.k", displayName: "Juniper" },
+  { id: "1003", username: "tovah", displayName: "Tovah" },
+  { id: "1004", username: "ezra_q", displayName: "Ezra" },
+  { id: "1005", username: "pip", displayName: "Pip" },
+];
+
+const servers: Server[] = [
+  { id: "2001", name: "Night Owls" },
+  { id: "2002", name: "Pixel Garden" },
+  { id: "2003", name: "Trail Club" },
+  { id: "2004", name: "Lofi Lounge" },
+];
+
+const channels: Record<string, Channel[]> = {
+  "2001": [
+    { id: "3000", serverId: "2001", name: "Text channels", kind: "category", position: 0 },
+    { id: "3001", serverId: "2001", name: "general", kind: "text", position: 1, parentId: "3000", topic: "Say hi, stay a while" },
+    { id: "3002", serverId: "2001", name: "late-night-thoughts", kind: "text", position: 2, parentId: "3000" },
+    { id: "3003", serverId: "2001", name: "memes", kind: "text", position: 3, parentId: "3000" },
+    { id: "3004", serverId: "2001", name: "Voice", kind: "category", position: 4 },
+    { id: "3005", serverId: "2001", name: "hangout", kind: "voice", position: 5, parentId: "3004" },
+  ],
+  "2002": [
+    { id: "3101", serverId: "2002", name: "showcase", kind: "text", position: 1 },
+    { id: "3102", serverId: "2002", name: "feedback", kind: "text", position: 2 },
+    { id: "3103", serverId: "2002", name: "resources", kind: "text", position: 3 },
+  ],
+  "2003": [
+    { id: "3201", serverId: "2003", name: "trip-planning", kind: "text", position: 1 },
+    { id: "3202", serverId: "2003", name: "photos", kind: "text", position: 2 },
+  ],
+  "2004": [{ id: "3301", serverId: "2004", name: "now-playing", kind: "text", position: 1 }],
+};
+
+const conversations: Conversation[] = [
+  { id: "4001", name: "Marlowe", members: [me, people[0]] },
+  { id: "4002", name: "Juniper", members: [me, people[1]] },
+  { id: "4003", name: "Tovah, Ezra, Pip", members: [me, people[2], people[3], people[4]] },
+  { id: "4004", name: "Ezra", members: [me, people[3]] },
+];
+
+const SCRIPT: Record<string, [number, string][]> = {
+  "c:2001:3001": [
+    [1, "anyone else up? 🌙"],
+    [2, "always"],
+    [3, "just finished a 6 hour coding session and my brain is soup"],
+    [1, "what were you building"],
+    [3, "a tiny weather widget. it says 'cloudy' for everything right now so... accurate"],
+    [4, "lmao"],
+    [0, "that's honestly the most realistic forecast"],
+    [5, "can someone remind me why I said yes to a 7am meeting"],
+    [2, "past you hates present you, classic"],
+    [1, "drink water and go to bed pip"],
+  ],
+  "c:2001:3002": [
+    [3, "do you think octopuses get bored"],
+    [4, "they open jars for fun so probably yes"],
+  ],
+  "c:2002:3101": [
+    [2, "new pixel piece: a lighthouse in 32×32, took way too long on the waves"],
+    [1, "the waves are SO good"],
+  ],
+  "c:2003:3201": [[4, "saturday: ridge loop, 9 miles, leaving 7:30. who's in?"], [0, "in!"], [5, "in if there are snacks"]],
+  "d:4001": [
+    [1, "hey! did you get the playlist I sent"],
+    [0, "yes!! the second track is stuck in my head"],
+    [1, "that's the point 😌"],
+  ],
+  "d:4002": [[2, "lunch tomorrow?"], [0, "yes, 12:30?"], [2, "perfect"]],
+  "d:4003": [[3, "group project check-in: slides by thursday?"], [4, "on it"], [5, "I'll do the conclusion"]],
+  "d:4004": [[4, "sent you the trail map"]],
+};
+
+const REPLIES = ["haha", "true", "wait really?", "omg", "same", "ok that's amazing", "👀", "say more", "lol yes", "agreed"];
+
+let nextId = 9_000_000_000_000_000n;
+const newId = () => String(nextId++);
+const store = new Map<string, Message[]>();
+
+function seed(key: string): Message[] {
+  if (store.has(key)) return store.get(key)!;
+  const lines = SCRIPT[key] ?? [[1, "This is the start of the conversation."]];
+  const now = Date.now();
+  const list: Message[] = lines.map(([who, text], i) => ({
+    id: newId(),
+    scope: key,
+    author: who === 0 ? me : people[who - 1],
+    content: text,
+    createdAt: now - (lines.length - i) * 4 * 60_000 - (i < 2 ? 26 * 3600_000 : 0),
+    attachments: [],
+  }));
+  // Some older history so scrolling up loads another page.
+  const older: Message[] = Array.from({ length: 30 }, (_, i) => ({
+    id: String(1_000_000n + BigInt(i)),
+    scope: key,
+    author: people[i % people.length],
+    content: `Older message ${i + 1}`,
+    createdAt: now - 3 * 86400_000 + i * 60_000,
+    attachments: [],
+  }));
+  const all = [...older, ...list];
+  // A few reactions so the chips show up straight away.
+  if (key === "c:2001:3001") {
+    all[all.length - 7].reactions = [{ emoji: "😂", count: 3, me: false }, { emoji: "☁️", count: 1, me: true }];
+    all[all.length - 1].reactions = [{ emoji: "💧", count: 2, me: false }];
+  }
+  if (key === "d:4001") all[all.length - 1].reactions = [{ emoji: "❤️", count: 1, me: true }];
+  store.set(key, all);
+  return all;
+}
+
+export class DemoBackend implements Backend {
+  readonly kind = "demo" as const;
+  private emit: ((f: Frame) => void) | null = null;
+  private timers: ReturnType<typeof setTimeout>[] = [];
+
+  async me() {
+    return me;
+  }
+  async listServers() {
+    return servers;
+  }
+  async listChannels(serverId: Id) {
+    return channels[serverId] ?? [];
+  }
+  async listConversations() {
+    return conversations.map((c) => {
+      const msgs = seed(`d:${c.id}`);
+      const last = msgs[msgs.length - 1];
+      return { ...c, lastMessageId: last?.id, lastMessagePreview: last?.content, lastActivity: last?.createdAt };
+    });
+  }
+
+  async loadMessages(scope: Scope, before?: Id): Promise<MessagePage> {
+    await new Promise((r) => setTimeout(r, 250));
+    const all = seed(scopeKey(scope));
+    const end = before ? all.findIndex((m) => m.id === before) : all.length;
+    const start = Math.max(0, end - 20);
+    return { messages: all.slice(start, end), hasMore: start > 0 };
+  }
+
+  private later(ms: number, fn: () => void) {
+    this.timers.push(setTimeout(fn, ms));
+  }
+
+  private toFrame(scope: Scope, msg: Message): Frame {
+    const raw = { id: msg.id, content: msg.content, created_at: new Date(msg.createdAt).toISOString(), sender: { id: msg.author.id, username: msg.author.username, display_name: msg.author.displayName } };
+    return scope.kind === "dm"
+      ? { type: frames.newDm, payload: { ...raw, conversation_id: scope.conversationId } }
+      : { type: frames.newChannel, payload: { channel_id: scope.channelId, server_id: scope.serverId, message: raw } };
+  }
+
+  async react(scope: Scope, messageId: Id, emoji: string, on: boolean) {
+    const m = seed(scopeKey(scope)).find((x) => x.id === messageId);
+    if (!m) return;
+    const list = (m.reactions ??= []);
+    const r = list.find((x) => x.emoji === emoji);
+    if (on) {
+      if (!r) list.push({ emoji, count: 1, me: true });
+      else if (!r.me) {
+        r.count++;
+        r.me = true;
+      }
+    } else if (r?.me) {
+      r.count--;
+      r.me = false;
+    }
+    m.reactions = list.filter((x) => x.count > 0);
+    // Sometimes a friend piles on.
+    if (on && Math.random() < 0.5) {
+      const p = scope.kind === "dm" ? { conversation_id: scope.conversationId } : { channel_id: scope.channelId, server_id: scope.serverId };
+      this.later(1400, () => this.emit?.({ type: scope.kind === "dm" ? "reaction_added" : "channel_reaction_added", payload: { ...p, message_id: messageId, emoji, user_id: people[1].id } }));
+    }
+  }
+
+  upload(_scope: Scope, file: LocalFile, onProgress: (p: number) => void): Promise<Uploaded> {
+    // Pretend upload: progress over ~1.2s, then "the server" hands back the file.
+    return new Promise((resolve) => {
+      let p = 0;
+      const tick = () => {
+        p = Math.min(1, p + 0.2);
+        onProgress(p);
+        if (p < 1) this.later(220, tick);
+        else resolve({ id: newId(), url: file.uri, name: file.name, contentType: file.mimeType, width: file.width, height: file.height });
+      };
+      this.later(150, tick);
+    });
+  }
+
+  send(scope: Scope, content: string, nonce: string, _replyTo?: Id, attachments?: Uploaded[]) {
+    const key = scopeKey(scope);
+    const msg: Message = {
+      id: newId(), scope: key, author: me, content, createdAt: Date.now(),
+      attachments: (attachments ?? []).map((a) => ({ url: a.url ?? "", name: a.name, contentType: a.contentType, width: a.width, height: a.height })),
+    };
+    seed(key).push(msg);
+    this.later(350, () => this.emit?.({ type: frames.ack, payload: { nonce, message_id: msg.id } }));
+    // Someone answers.
+    const who = scope.kind === "dm" ? conversations.find((c) => c.id === scope.conversationId)?.members.find((m) => m.id !== me.id) ?? people[0] : people[Math.floor(Math.random() * people.length)];
+    const typingFrame = scope.kind === "dm" ? { type: "typing_start", payload: { conversation_id: scope.conversationId, user_id: who.id, username: who.displayName } } : { type: "channel_typing_start", payload: { channel_id: scope.channelId, user_id: who.id, username: who.displayName } };
+    this.later(900, () => this.emit?.(typingFrame));
+    this.later(2600, () => {
+      const reply: Message = { id: newId(), scope: key, author: who, content: REPLIES[Math.floor(Math.random() * REPLIES.length)], createdAt: Date.now(), attachments: [] };
+      seed(key).push(reply);
+      this.emit?.(this.toFrame(scope, reply));
+    });
+  }
+
+  edit(scope: Scope, messageId: Id, content: string) {
+    const m = seed(scopeKey(scope)).find((x) => x.id === messageId);
+    if (m) m.content = content;
+    const p = scope.kind === "dm" ? { conversation_id: scope.conversationId } : { channel_id: scope.channelId };
+    this.later(200, () => this.emit?.({ type: scope.kind === "dm" ? frames.editedDm : frames.editedChannel, payload: { ...p, message_id: messageId, content } }));
+  }
+
+  remove(scope: Scope, messageId: Id) {
+    const list = seed(scopeKey(scope));
+    const i = list.findIndex((x) => x.id === messageId);
+    if (i >= 0) list.splice(i, 1);
+    const p = scope.kind === "dm" ? { conversation_id: scope.conversationId } : { channel_id: scope.channelId };
+    this.later(200, () => this.emit?.({ type: scope.kind === "dm" ? frames.deletedDm : frames.deletedChannel, payload: { ...p, message_id: messageId } }));
+  }
+
+  typing() {}
+
+  connect(onFrame: (f: Frame) => void, onState: (s: ConnectionState) => void) {
+    this.emit = onFrame;
+    onState("connecting");
+    this.later(400, () => onState("open"));
+    // Now and then someone else posts in #general, then deletes it, so the message logger has
+    // something to show.
+    this.later(12_000, () => {
+      const scope: Scope = { kind: "channel", serverId: "2001", channelId: "3001" };
+      const m: Message = { id: newId(), scope: scopeKey(scope), author: people[3], content: "oops wrong chat, ignore me", createdAt: Date.now(), attachments: [] };
+      seed(m.scope).push(m);
+      this.emit?.(this.toFrame(scope, m));
+      this.later(5000, () => this.remove(scope, m.id));
+    });
+  }
+
+  disconnect() {
+    this.timers.forEach(clearTimeout);
+    this.timers = [];
+    this.emit = null;
+  }
+}

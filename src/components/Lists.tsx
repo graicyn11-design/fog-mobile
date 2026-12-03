@@ -1,0 +1,248 @@
+// Server rail, channel list and DM list.
+
+import { useMemo, useState } from "react";
+import { FlatList, Pressable, RefreshControl, ScrollView, SectionList, Text, TextInput, View } from "react-native";
+
+import type { Channel, Conversation, Id } from "../lib/flackle/types";
+import { useSettings } from "../lib/settings";
+import { serverUnread, useChat } from "../lib/store";
+import { useTheme } from "../lib/theme/useTheme";
+import { shortStamp } from "../lib/util/format";
+import { useVoice } from "../lib/voice";
+import { Avatar, Badge, Button, EmptyState, Icon, Loading } from "./ui";
+
+export function ServerRail() {
+  const t = useTheme();
+  const servers = useChat((s) => s.servers);
+  const selected = useChat((s) => s.selectedServerId);
+  const select = useChat((s) => s.selectServer);
+  const unread = useChat((s) => s.unread);
+  const size = 48;
+  return (
+    <ScrollView
+      style={{ width: t.s(72), backgroundColor: t.c.rail, flexGrow: 0 }}
+      contentContainerStyle={{ alignItems: "center", paddingVertical: t.s(12), gap: t.s(10) }}
+      showsVerticalScrollIndicator={false}
+    >
+      {servers.map((s) => {
+        const active = s.id === selected;
+        const n = serverUnread(unread, s.id);
+        return (
+          <Pressable key={s.id} onPress={() => select(s.id)} accessibilityRole="button" accessibilityLabel={s.name} accessibilityState={{ selected: active }}>
+            <View style={{ flexDirection: "row", alignItems: "center" }}>
+              <View
+                style={{
+                  position: "absolute", left: -t.s(12), width: 4, borderRadius: 2,
+                  height: active ? t.s(36) : n ? t.s(8) : 0, backgroundColor: t.c.text,
+                }}
+              />
+              <View style={{ borderRadius: t.s(16), borderWidth: 2, borderColor: active ? t.c.accent : "transparent", padding: 2 }}>
+                <Avatar name={s.name} url={s.iconUrl} size={size - 6} square />
+              </View>
+              {n ? (
+                <View style={{ position: "absolute", right: -t.s(4), bottom: -t.s(2) }}>
+                  <Badge count={n} />
+                </View>
+              ) : null}
+            </View>
+          </Pressable>
+        );
+      })}
+    </ScrollView>
+  );
+}
+
+/** Channels of the selected server, grouped under their categories. */
+export function ChannelList({ onOpen, activeChannelId }: { onOpen: (c: Channel) => void; activeChannelId?: Id }) {
+  const t = useTheme();
+  const serverId = useChat((s) => s.selectedServerId);
+  const server = useChat((s) => s.servers.find((x) => x.id === s.selectedServerId));
+  const channels = useChat((s) => (serverId ? s.channels[serverId] : undefined));
+  const status = useChat((s) => (serverId ? s.channelsStatus[serverId] : undefined));
+  const load = useChat((s) => s.loadChannels);
+  const unread = useChat((s) => s.unread);
+  const serversStatus = useChat((s) => s.serversStatus);
+  const serversError = useChat((s) => s.serversError);
+  const loadServers = useChat((s) => s.loadServers);
+  const voiceStates = useVoice((s) => s.channelStates);
+  const myCall = useVoice((s) => (s.status !== "idle" ? s.channelId : undefined));
+
+  const sections = useMemo(() => {
+    const list = channels ?? [];
+    const cats = list.filter((c) => c.kind === "category");
+    const leaf = list.filter((c) => c.kind !== "category");
+    const out: { title: string; data: Channel[] }[] = [];
+    const loose = leaf.filter((c) => !c.parentId || !cats.some((k) => k.id === c.parentId));
+    if (loose.length) out.push({ title: "", data: loose });
+    for (const k of cats) {
+      const data = leaf.filter((c) => c.parentId === k.id);
+      if (data.length) out.push({ title: k.name, data });
+    }
+    return out;
+  }, [channels]);
+
+  if (serversStatus === "error") {
+    return (
+      <EmptyState icon="cloud-offline-outline" title="Couldn't load your servers" body={serversError}>
+        <Button title="Try again" icon="refresh" onPress={loadServers} />
+      </EmptyState>
+    );
+  }
+  if (serversStatus === "ready" && !serverId) return <EmptyState icon="planet-outline" title="No servers yet" body="Servers you join on Flackle show up here." />;
+  if (!serverId || (status === "loading" && !channels)) return <Loading />;
+
+  return (
+    <View style={{ flex: 1, backgroundColor: t.c.surface }}>
+      <View style={{ paddingHorizontal: t.s(16), paddingTop: t.s(16), paddingBottom: t.s(10), borderBottomWidth: 1, borderBottomColor: t.c.border }}>
+        <Text style={{ color: t.c.text, fontSize: t.f(20), fontWeight: "800" }} numberOfLines={1}>
+          {server?.name}
+        </Text>
+      </View>
+      {status === "error" ? (
+        <EmptyState icon="alert-circle-outline" title="Couldn't load channels">
+          <Button title="Try again" icon="refresh" onPress={() => load(serverId, true)} />
+        </EmptyState>
+      ) : (
+        <SectionList
+          sections={sections}
+          keyExtractor={(c) => c.id}
+          stickySectionHeadersEnabled={false}
+          refreshControl={<RefreshControl refreshing={status === "loading"} onRefresh={() => load(serverId, true)} tintColor={t.c.textMuted} />}
+          contentContainerStyle={{ paddingBottom: t.s(24) }}
+          renderSectionHeader={({ section }) =>
+            section.title ? (
+              <Text style={{ color: t.c.textFaint, fontSize: t.f(12), fontWeight: "700", letterSpacing: 0.6, textTransform: "uppercase", paddingHorizontal: t.s(16), paddingTop: t.s(18), paddingBottom: t.s(6) }}>
+                {section.title}
+              </Text>
+            ) : (
+              <View style={{ height: t.s(8) }} />
+            )
+          }
+          renderItem={({ item }) => {
+            const n = unread[`c:${item.serverId}:${item.id}`] ?? 0;
+            const active = item.id === activeChannelId;
+            const voice = item.kind === "voice";
+            const inCall = voice ? Object.values(voiceStates[item.id] ?? {}) : [];
+            return (
+              <View>
+              <Pressable
+                onPress={() => onOpen(item)}
+                style={({ pressed }) => ({
+                  flexDirection: "row", alignItems: "center", gap: t.s(10), marginHorizontal: t.s(8), paddingHorizontal: t.s(10),
+                  minHeight: t.s(44), borderRadius: t.s(10), backgroundColor: active ? t.c.surfaceAlt : pressed ? t.c.surfaceAlt : "transparent",
+                })}
+                accessibilityRole="button"
+                accessibilityLabel={`${voice ? "Voice channel" : "Channel"} ${item.name}`}
+              >
+                <Icon name={voice ? "volume-medium-outline" : "chatbox-outline"} size={19} color={n || active ? t.c.text : t.c.textFaint} />
+                <Text style={{ flex: 1, color: n || active ? t.c.text : t.c.textMuted, fontSize: t.f(15.5), fontWeight: n ? "700" : "500" }} numberOfLines={1}>
+                  {item.name}
+                </Text>
+                {voice && myCall === item.id ? <Icon name="radio-outline" size={16} color={t.c.success} /> : null}
+                <Badge count={n} />
+              </Pressable>
+              {inCall.map((p) => (
+                <View key={p.id} style={{ flexDirection: "row", alignItems: "center", gap: t.s(8), marginLeft: t.s(46), paddingVertical: t.s(3) }}>
+                  <View style={{ borderRadius: 99, borderWidth: 2, borderColor: p.speaking ? t.c.success : "transparent" }}>
+                    <Avatar name={p.name} url={p.avatarUrl} size={20} />
+                  </View>
+                  <Text style={{ flex: 1, color: t.c.textMuted, fontSize: t.f(13.5) }} numberOfLines={1}>
+                    {p.name}
+                  </Text>
+                  {p.muted ? <Icon name="mic-off" size={13} color={t.c.textFaint} style={{ marginRight: t.s(16) }} /> : null}
+                </View>
+              ))}
+              </View>
+            );
+          }}
+          ListEmptyComponent={<EmptyState icon="chatbox-outline" title="No channels you can see" />}
+        />
+      )}
+    </View>
+  );
+}
+
+export function ConversationList({ onOpen, activeId }: { onOpen: (c: Conversation) => void; activeId?: Id }) {
+  const t = useTheme();
+  const conversations = useChat((s) => s.conversations);
+  const status = useChat((s) => s.conversationsStatus);
+  const error = useChat((s) => s.conversationsError);
+  const load = useChat((s) => s.loadConversations);
+  const unread = useChat((s) => s.unread);
+  const clock24 = useSettings((s) => s.clock24);
+  const [q, setQ] = useState("");
+
+  const data = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    return needle ? conversations.filter((c) => c.name.toLowerCase().includes(needle) || c.members.some((m) => m.username.toLowerCase().includes(needle))) : conversations;
+  }, [conversations, q]);
+
+  if (status === "error" && !conversations.length) {
+    return (
+      <EmptyState icon="cloud-offline-outline" title="Couldn't load your messages" body={error}>
+        <Button title="Try again" icon="refresh" onPress={load} />
+      </EmptyState>
+    );
+  }
+  if (status === "loading" && !conversations.length) return <Loading />;
+
+  return (
+    <FlatList
+      data={data}
+      keyExtractor={(c) => c.id}
+      style={{ backgroundColor: t.c.surface }}
+      keyboardShouldPersistTaps="handled"
+      refreshControl={<RefreshControl refreshing={status === "loading"} onRefresh={load} tintColor={t.c.textMuted} />}
+      ListHeaderComponent={
+        <View style={{ padding: t.s(12) }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: t.s(8), backgroundColor: t.c.surfaceAlt, borderRadius: t.s(12), paddingHorizontal: t.s(12), minHeight: t.s(40) }}>
+            <Icon name="search" size={17} color={t.c.textFaint} />
+            <TextInput
+              value={q}
+              onChangeText={setQ}
+              placeholder="Find a conversation"
+              placeholderTextColor={t.c.textFaint}
+              style={{ flex: 1, color: t.c.text, fontSize: t.f(15), paddingVertical: t.s(8) }}
+              autoCorrect={false}
+              autoCapitalize="none"
+              clearButtonMode="while-editing"
+            />
+          </View>
+        </View>
+      }
+      renderItem={({ item }) => {
+        const n = unread[`d:${item.id}`] ?? 0;
+        const active = item.id === activeId;
+        return (
+          <Pressable
+            onPress={() => onOpen(item)}
+            style={({ pressed }) => ({
+              flexDirection: "row", alignItems: "center", gap: t.s(12), paddingHorizontal: t.s(16), paddingVertical: t.s(10),
+              backgroundColor: active || pressed ? t.c.surfaceAlt : "transparent",
+            })}
+            accessibilityRole="button"
+          >
+            <Avatar name={item.name} url={item.avatarUrl} size={48} />
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <View style={{ flexDirection: "row", alignItems: "baseline", gap: t.s(8) }}>
+                <Text style={{ flex: 1, color: t.c.text, fontSize: t.f(16), fontWeight: n ? "800" : "600" }} numberOfLines={1}>
+                  {item.name}
+                </Text>
+                <Text style={{ color: n ? t.c.text : t.c.textFaint, fontSize: t.f(12) }}>{shortStamp(item.lastActivity, clock24)}</Text>
+              </View>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: t.s(8), marginTop: t.s(2) }}>
+                <Text style={{ flex: 1, color: n ? t.c.text : t.c.textMuted, fontSize: t.f(14) }} numberOfLines={1}>
+                  {item.lastMessagePreview ?? (item.members.length > 2 ? `${item.members.length} members` : " ")}
+                </Text>
+                <Badge count={n} />
+              </View>
+            </View>
+          </Pressable>
+        );
+      }}
+      ListEmptyComponent={
+        status === "ready" ? <EmptyState icon="chatbubbles-outline" title={q ? "No matches" : "No messages yet"} body={q ? undefined : "Your direct messages and group chats show up here."} /> : undefined
+      }
+    />
+  );
+}

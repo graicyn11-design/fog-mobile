@@ -1,0 +1,88 @@
+import { DarkTheme, DefaultTheme, SplashScreen, Stack, ThemeProvider } from "expo-router";
+import { StatusBar } from "expo-status-bar";
+import { useEffect, useMemo } from "react";
+import { Platform, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { InAppBanner, NotificationRouter } from "../components/Banner";
+import { VoiceHost } from "../components/Voice";
+import { useAuth } from "../lib/auth";
+import "../lib/backgroundCheck"; // defines the background task at startup, as required
+import { useSettings } from "../lib/settings";
+import { useTheme } from "../lib/theme/useTheme";
+import { useToast } from "../lib/toast";
+
+SplashScreen.preventAutoHideAsync().catch(() => {});
+
+function Toast() {
+  const t = useTheme();
+  const insets = useSafeAreaInsets();
+  const text = useToast((s) => s.text);
+  if (!text) return null;
+  return (
+    <View pointerEvents="none" style={{ position: "absolute", left: 0, right: 0, bottom: insets.bottom + t.s(90), alignItems: "center" }}>
+      <View style={{ backgroundColor: t.c.dark ? "#f2f3f5" : "#1b1d22", paddingHorizontal: t.s(16), paddingVertical: t.s(10), borderRadius: t.s(20), maxWidth: "86%" }}>
+        <Text style={{ color: t.c.dark ? "#111" : "#fff", fontSize: t.f(14), fontWeight: "600" }}>{text}</Text>
+      </View>
+    </View>
+  );
+}
+
+export default function RootLayout() {
+  const t = useTheme();
+  const ready = useAuth((s) => s.ready);
+  const hydrate = useAuth((s) => s.hydrate);
+  const settingsReady = useSettings.persist.hasHydrated();
+
+  useEffect(() => {
+    // Settings first, so the first frame is already in the right theme.
+    const go = () => hydrate();
+    if (useSettings.persist.hasHydrated()) go();
+    else return useSettings.persist.onFinishHydration(go);
+  }, [hydrate]);
+
+  useEffect(() => {
+    if (ready && settingsReady) SplashScreen.hideAsync().catch(() => {});
+  }, [ready, settingsReady]);
+
+  const navTheme = useMemo(() => {
+    const base = t.c.dark ? DarkTheme : DefaultTheme;
+    return {
+      ...base,
+      colors: { ...base.colors, primary: t.c.accent, background: t.c.bg, card: t.c.surface, text: t.c.text, border: t.c.border, notification: t.c.danger },
+    };
+  }, [t.c]);
+
+  if (!ready) return <View style={{ flex: 1, backgroundColor: t.c.bg }} />;
+
+  return (
+    <ThemeProvider value={navTheme}>
+      <StatusBar style={t.c.dark ? "light" : "dark"} />
+      <Stack
+        screenOptions={{
+          headerStyle: { backgroundColor: t.c.surface },
+          headerTintColor: t.c.text,
+          headerTitleStyle: { color: t.c.text, fontWeight: "700" },
+          headerShadowVisible: false,
+          headerTransparent: false,
+          contentStyle: { backgroundColor: t.c.bg },
+        }}
+      >
+        <Stack.Screen name="index" options={{ headerShown: false }} />
+        <Stack.Screen name="welcome" options={{ headerShown: false, animation: "fade" }} />
+        <Stack.Screen name="sign-in" options={{ title: "Sign in to Flackle", presentation: "modal" }} />
+        <Stack.Screen name="(tabs)" options={{ headerShown: false, animation: "fade" }} />
+        <Stack.Screen name="channel/[serverId]/[channelId]" options={{ title: "" }} />
+        <Stack.Screen name="dm/[id]" options={{ title: "" }} />
+        <Stack.Screen name="diagnostics" options={{ title: "Diagnostics" }} />
+        <Stack.Screen name="message-log" options={{ title: "Message log" }} />
+        <Stack.Screen name="teach" options={{ title: "Teach Fog", presentation: "modal" }} />
+        <Stack.Screen name="voice/[serverId]/[channelId]" options={{ title: "Voice" }} />
+      </Stack>
+      <VoiceHost />
+      <InAppBanner />
+      {Platform.OS !== "web" ? <NotificationRouter /> : null}
+      <Toast />
+    </ThemeProvider>
+  );
+}

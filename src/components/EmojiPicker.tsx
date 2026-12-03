@@ -1,0 +1,91 @@
+// Emoji picker for reactions: recent picks first, then categories. Recents are remembered.
+
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { useEffect, useState } from "react";
+import { Modal, Pressable, ScrollView, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { useTheme } from "../lib/theme/useTheme";
+
+export const QUICK = ["👍", "❤️", "😂", "😮", "😢", "🔥"];
+
+const CATEGORIES: [string, string][] = [
+  ["Smileys", "😀 😃 😄 😁 😆 🥹 😅 😂 🤣 🥲 😊 😇 🙂 🙃 😉 😌 😍 🥰 😘 😋 😛 😜 🤪 🤨 🧐 🤓 😎 🥳 😏 😒 😞 😔 😟 😕 🙁 😣 😖 😫 😩 🥺 😢 😭 😤 😠 😡 🤯 😳 🥵 🥶 😱 😨 😰 😥 😓 🤗 🤔 🫡 🤭 🫢 🤫 🤥 😶 😐 😑 😬 🙄 😯 😦 😧 😮 😲 🥱 😴 🤤 😪 😵 🫠 🤐 🥴 🤢 🤮 🤧 😷 🤒 🤕 🤑 🤠 😈 👻 💀 🤡 💩 👽 🤖"],
+  ["Gestures", "👍 👎 👏 🙌 🫶 👐 🤲 🤝 🙏 ✌️ 🤞 🫰 🤟 🤘 👌 🤌 🤏 👈 👉 👆 👇 ☝️ ✋ 🤚 🖐️ 🖖 👋 🤙 💪 🫡 👀 🧠 🫀 👂 👃"],
+  ["Hearts", "❤️ 🧡 💛 💚 💙 🩵 💜 🤎 🖤 🩶 🤍 💔 ❣️ 💕 💞 💓 💗 💖 💘 💝 💟 ✨ ⭐ 🌟 💫 🔥 💯 💢 💥 💦 💨 🎉 🎊"],
+  ["Animals & nature", "🐶 🐱 🐭 🐹 🐰 🦊 🐻 🐼 🐨 🐯 🦁 🐮 🐷 🐸 🐵 🐔 🐧 🐦 🦆 🦉 🦇 🐺 🐴 🦄 🐝 🦋 🐌 🐞 🐢 🐍 🐙 🦑 🐠 🐬 🐳 🦈 🌵 🌲 🌴 🌱 🍀 🍁 🍄 🌸 🌻 🌙 ☀️ ☁️ 🌧️ ⛈️ ❄️ 🌈 🌊"],
+  ["Food", "🍏 🍎 🍐 🍊 🍋 🍌 🍉 🍇 🍓 🫐 🍒 🍑 🥭 🍍 🥥 🥝 🍅 🥑 🌶️ 🌽 🥕 🥐 🍞 🧀 🥚 🍳 🥞 🧇 🥓 🍔 🍟 🍕 🌭 🌮 🌯 🍜 🍣 🍱 🍩 🍪 🎂 🍰 🧁 🍫 🍿 ☕ 🍵 🧋 🥤 🍺 🍷 💧"],
+  ["Activities & objects", "⚽ 🏀 🏈 ⚾ 🎾 🏐 🎱 🏓 🎯 🎮 🕹️ 🎲 🧩 🎨 🎬 🎤 🎧 🎸 🎹 🥁 🎺 🏆 🥇 🚀 ✈️ 🚗 🚲 ⏰ 💡 📱 💻 ⌨️ 📷 🎁 📌 📎 ✏️ 📝 📚 🔒 🔑 💰 🧸"],
+  ["Symbols", "✅ ☑️ ✔️ ❌ ❎ ➕ ➖ ❓ ❗ ‼️ ⁉️ 💤 🆗 🆒 🆕 🆙 🔝 ⚠️ 🚫 ⛔ 🔴 🟠 🟡 🟢 🔵 🟣 ⚫ ⚪ 🔺 🔻 ▶️ ⏸️ 🔁 💬 💭 🗨️ 👁️‍🗨️"],
+];
+
+const RECENT_KEY = "fog.recentEmoji.v1";
+
+export async function rememberEmoji(e: string) {
+  try {
+    const cur: string[] = JSON.parse((await AsyncStorage.getItem(RECENT_KEY)) || "[]");
+    await AsyncStorage.setItem(RECENT_KEY, JSON.stringify([e, ...cur.filter((x) => x !== e)].slice(0, 24)));
+  } catch {}
+}
+
+export function EmojiPicker({ visible, onClose, onPick }: { visible: boolean; onClose: () => void; onPick: (e: string) => void }) {
+  const t = useTheme();
+  const insets = useSafeAreaInsets();
+  const [recent, setRecent] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (!visible) return;
+    AsyncStorage.getItem(RECENT_KEY)
+      .then((raw) => setRecent(raw ? JSON.parse(raw) : []))
+      .catch(() => {});
+  }, [visible]);
+
+  // Cells fill the width: 8 per row on a phone, more on wider screens.
+  const width = Math.min(t.width, 560);
+  const perRow = Math.max(8, Math.floor((width - 24) / 48));
+  const cell = Math.floor((width - 24) / perRow);
+  const sections = [...(recent.length ? [["Recent", recent.join(" ")] as [string, string]] : []), ...CATEGORIES];
+
+  const pick = (e: string) => {
+    rememberEmoji(e);
+    onClose();
+    onPick(e);
+  };
+
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
+      <Pressable style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.4)" }} onPress={onClose} accessibilityLabel="Close emoji picker" />
+      <View
+        style={{
+          height: Math.min(t.height * 0.6, 520), backgroundColor: t.c.surface, borderTopLeftRadius: t.s(18), borderTopRightRadius: t.s(18),
+          paddingBottom: insets.bottom, width: "100%", maxWidth: 560, alignSelf: "center",
+        }}
+      >
+        <View style={{ alignSelf: "center", width: t.s(38), height: 4, borderRadius: 2, backgroundColor: t.c.border, marginVertical: t.s(8) }} />
+        <ScrollView contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: t.s(16) }}>
+          {sections.map(([title, list]) => (
+            <View key={title}>
+              <Text style={{ color: t.c.textFaint, fontSize: t.f(12), fontWeight: "700", textTransform: "uppercase", letterSpacing: 0.5, marginTop: t.s(10), marginBottom: t.s(4), marginLeft: 4 }}>
+                {title}
+              </Text>
+              <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
+                {list.split(" ").filter(Boolean).map((e, i) => (
+                  <Pressable
+                    key={title + e + i}
+                    onPress={() => pick(e)}
+                    style={({ pressed }) => ({ width: cell, height: cell, alignItems: "center", justifyContent: "center", borderRadius: 10, backgroundColor: pressed ? t.c.surfaceAlt : "transparent" })}
+                    accessibilityLabel={`React with ${e}`}
+                  >
+                    <Text style={{ fontSize: Math.min(30, cell * 0.62) }} allowFontScaling={false}>
+                      {e}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            </View>
+          ))}
+        </ScrollView>
+      </View>
+    </Modal>
+  );
+}

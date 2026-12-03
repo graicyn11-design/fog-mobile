@@ -1,0 +1,204 @@
+// Converts Flackle's JSON into the app's types. Field names marked "confirmed" were read from
+// Fog Client's plugins (which were checked against the live app); the rest are tolerant guesses
+// that accept the common spellings. If a screen shows blank names or dates, this is the file to fix.
+
+import type { Attachment, Channel, ChannelKind, Conversation, Message, Reaction, ScopeKey, Server, Uploaded, User } from "./types";
+
+type J = Record<string, any>;
+
+const str = (v: unknown): string | undefined => (v == null ? undefined : String(v));
+const first = <T>(...vals: T[]): T | undefined => vals.find((v) => v !== undefined && v !== null && v !== "");
+
+export function toTime(v: unknown): number | undefined {
+  if (v == null || v === "") return undefined;
+  if (typeof v === "number") return v < 1e12 ? v * 1000 : v; // seconds or ms
+  const t = Date.parse(String(v));
+  return Number.isNaN(t) ? undefined : t;
+}
+
+/** Snowflake-style ids carry a timestamp; used when a message has no date field. */
+export function timeFromId(id: string): number | undefined {
+  try {
+    const n = BigInt(id);
+    // Discord-style epoch guess. Only used as a last resort.
+    const ms = Number(n >> 22n) + 1420070400000;
+    return ms > 1.5e12 && ms < 4e12 ? ms : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Unwraps {data: [...]}, {servers: [...]}, {items: [...]} or a bare array. */
+export function listFrom(json: any, ...keys: string[]): J[] {
+  if (Array.isArray(json)) return json;
+  if (!json || typeof json !== "object") return [];
+  for (const k of [...keys, "data", "items", "results"]) if (Array.isArray(json[k])) return json[k];
+  return [];
+}
+
+export function toUser(u: J | undefined | null): User {
+  u = u || {};
+  const username = first(str(u.username), str(u.handle), str(u.name), "unknown")!;
+  return {
+    id: first(str(u.id), str(u.user_id), username)!,
+    username,
+    // confirmed: sender.display_name, sender.username
+    displayName: first(str(u.display_name), str(u.displayName), str(u.global_name), str(u.nickname), username)!,
+    avatarUrl: first(str(u.avatar_url), str(u.avatarUrl), str(u.avatar), str(u.image), str(u.picture)),
+  };
+}
+
+export function toServer(s: J): Server {
+  return {
+    id: String(first(s.id, s.server_id, s.guild_id)),
+    name: first(str(s.name), str(s.title), "Server")!,
+    iconUrl: first(str(s.icon_url), str(s.iconUrl), str(s.icon), str(s.image)),
+  };
+}
+
+function channelKind(t: unknown): ChannelKind {
+  const v = String(t ?? "text").toLowerCase();
+  if (v === "0" || v.includes("text") || v === "chat") return "text";
+  if (v === "2" || v.includes("voice") || v.includes("audio")) return "voice";
+  if (v === "4" || v.includes("categ")) return "category";
+  return "other";
+}
+
+export function toChannel(c: J, serverId: string): Channel {
+  return {
+    id: String(first(c.id, c.channel_id)),
+    serverId: String(first(c.server_id, c.guild_id, serverId)),
+    name: first(str(c.name), "channel")!,
+    kind: channelKind(first(c.type, c.kind, c.channel_type)),
+    parentId: first(str(c.parent_id), str(c.category_id), str(c.parentId)),
+    position: Number(first(c.position, c.order, c.sort, 0)),
+    topic: first(str(c.topic), str(c.description)),
+  };
+}
+
+export function toConversation(c: J, meId?: string): Conversation {
+  const members = listFrom(first(c.members, c.participants, c.recipients, c.users) ?? [], "members").map((m) =>
+    toUser(m.user ?? m)
+  );
+  const others = members.filter((m) => m.id !== meId);
+  const named = first(str(c.name), str(c.title));
+  const last = c.last_message ?? c.lastMessage;
+  return {
+    id: String(first(c.id, c.conversation_id)),
+    name: named || others.map((m) => m.displayName).join(", ") || "Direct message",
+    avatarUrl: first(str(c.icon_url), str(c.avatar_url), others.length === 1 ? others[0].avatarUrl : undefined),
+    members,
+    lastMessageId: first(str(c.last_message_id), str(last?.id)),
+    lastMessagePreview: first(str(last?.content), str(c.last_message_content)),
+    lastActivity: first(toTime(c.last_message_at), toTime(c.updated_at), toTime(last?.created_at), toTime(c.created_at)),
+  };
+}
+
+function toAttachments(m: J): Attachment[] {
+  const raw = listFrom(first(m.attachments, m.files, m.media) ?? [], "attachments");
+  const out: Attachment[] = raw
+    .map((a) => ({
+      url: String(first(a.url, a.proxy_url, a.src, a.href) ?? ""),
+      name: first(str(a.filename), str(a.name)),
+      contentType: first(str(a.content_type), str(a.contentType), str(a.mime_type), str(a.type)),
+      width: a.width ? Number(a.width) : undefined,
+      height: a.height ? Number(a.height) : undefined,
+    }))
+    .filter((a) => a.url);
+  if (typeof m.image_url === "string") out.push({ url: m.image_url, contentType: "image/*" });
+  return out;
+}
+
+/** Turns a reaction's emoji field (string or {name, id, url}) into a key and optional image. */
+export function emojiOf(e: any): { emoji: string; imageUrl?: string } | null {
+  if (typeof e === "string" && e) return { emoji: e };
+  if (e && typeof e === "object") {
+    const name = str(e.name ?? e.emoji ?? e.unicode ?? e.native);
+    const id = str(e.id);
+    if (!name && !id) return null;
+    const custom = !!id && !!e.url;
+    return { emoji: custom ? `${name ?? "emoji"}:${id}` : (name ?? id!), imageUrl: first(str(e.url), str(e.image_url)) };
+  }
+  return null;
+}
+
+/** Accepts [{emoji, count, me}], [{emoji_name, users:[…]}], or a {"👍": 3} map. */
+export function toReactions(raw: any, meId?: string): Reaction[] | undefined {
+  if (!raw) return undefined;
+  if (!Array.isArray(raw) && typeof raw === "object") {
+    return Object.entries(raw)
+      .map(([emoji, v]: [string, any]) => ({ emoji, count: typeof v === "number" ? v : Number(v?.count ?? 1), me: !!v?.me }))
+      .filter((r) => r.count > 0);
+  }
+  if (!Array.isArray(raw)) return undefined;
+  const out: Reaction[] = [];
+  for (const r of raw) {
+    const e = emojiOf(r.emoji ?? r.emoji_name ?? r.reaction ?? r.name ?? r);
+    if (!e) continue;
+    const users = Array.isArray(r.users ?? r.user_ids) ? (r.users ?? r.user_ids) : null;
+    const count = Number(r.count ?? users?.length ?? 1);
+    const me = !!(r.me ?? r.reacted ?? r.self ?? r.has_reacted ?? (meId && users?.some((u: any) => String(u?.id ?? u) === meId)));
+    if (count > 0) out.push({ ...e, count, me });
+  }
+  return out;
+}
+
+/** confirmed: id, content, sender{display_name, username}, is_deleted, channel_id / conversation_id. */
+export function toMessage(m: J, scope: ScopeKey): Message {
+  const id = String(m.id);
+  const reply = m.reply_to ?? m.referenced_message ?? m.replied_to ?? m.reply;
+  const replyId = first(str(m.reply_to_id), str(m.reply_to_message_id), str(reply?.id), typeof reply === "string" ? reply : undefined);
+  return {
+    id,
+    scope,
+    author: toUser(m.sender ?? m.author ?? m.user),
+    content: typeof m.content === "string" ? m.content : "",
+    createdAt: first(toTime(m.created_at), toTime(m.createdAt), toTime(m.timestamp), toTime(m.sent_at), timeFromId(id)) ?? Date.now(),
+    editedAt: first(toTime(m.edited_at), toTime(m.editedAt), toTime(m.updated_at)),
+    attachments: toAttachments(m),
+    reactions: toReactions(m.reactions ?? m.reaction_counts),
+    replyTo: replyId
+      ? {
+          messageId: replyId,
+          authorName: reply && typeof reply === "object" ? toUser(reply.sender ?? reply.author).displayName : undefined,
+          content: reply && typeof reply === "object" ? str(reply.content) : undefined,
+        }
+      : undefined,
+  };
+}
+
+/** Finds the uploaded file in an upload response: {id,url}, {attachment:{…}}, {data:[…]}, etc. */
+export function toUploaded(json: any, fallback: { name: string; contentType: string; width?: number; height?: number }): Uploaded {
+  const pick = (j: any): any => {
+    if (!j || typeof j !== "object") return null;
+    if (Array.isArray(j)) return pick(j[0]);
+    if (j.id != null || j.url || j.upload_url || j.file_url) return j;
+    for (const k of ["attachment", "file", "upload", "media", "data", "attachments", "files", "uploads"]) {
+      const found = pick(j[k]);
+      if (found) return found;
+    }
+    return null;
+  };
+  const a = pick(json) ?? {};
+  return {
+    id: str(a.id ?? a.attachment_id ?? a.file_id),
+    url: first(str(a.url), str(a.file_url), str(a.cdn_url), str(a.proxy_url)),
+    name: first(str(a.filename), str(a.name), fallback.name)!,
+    contentType: first(str(a.content_type), str(a.mime_type), str(a.contentType), fallback.contentType)!,
+    width: a.width ? Number(a.width) : fallback.width,
+    height: a.height ? Number(a.height) : fallback.height,
+    raw: a,
+  };
+}
+
+/** Numeric ids compared as BigInt (they exceed 2^53); anything else sorts after, as text. */
+export function compareIds(a: string, b: string): number {
+  try {
+    const x = BigInt(a), y = BigInt(b);
+    return x < y ? -1 : x > y ? 1 : 0;
+  } catch {
+    const na = /^\d+$/.test(a), nb = /^\d+$/.test(b);
+    if (na !== nb) return na ? -1 : 1;
+    return a.localeCompare(b);
+  }
+}

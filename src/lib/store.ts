@@ -1,0 +1,636 @@
+// All chat state in one store. Screens read slices of it; socket frames and REST pages are
+// folded in here. Sends are optimistic: a "pending-<nonce>" row shows at once and is swapped for
+// the real message when Flackle's message_ack (or the echo) arrives.
+
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { create } from "zustand";
+
+import { frames } from "./flackle/endpoints";
+import { compareIds, emojiOf, listFrom, toChannel, toConversation, toMessage, toReactions, toServer, toUser } from "./flackle/normalize";
+import {
+  parseScope,
+  scopeKey,
+  type Backend,
+  type Channel,
+  type ConnectionState,
+  type Conversation,
+  type Frame,
+  type Id,
+  type LocalFile,
+  type Message,
+  type Reaction,
+  type Scope,
+  type ScopeKey,
+  type Server,
+  type Uploaded,
+  type User,
+} from "./flackle/types";
+import { useSettings } from "./settings";
+import { toast } from "./toast";
+import { clearUrls } from "./util/clearUrls";
+import { isPendingId, newNonce, pendingId } from "./util/ids";
+
+/** Other modules (notifications, voice) listen here instead of importing back into the store. */
+export const tapFrames = new Set<(f: Frame) => void>();
+export const tapIncoming = new Set<(m: Message, key: ScopeKey) => void>();
+
+/** Adds or removes one reaction; "mine" guards against double-counting our own echo. */
+export function bumpReaction(list: Reaction[] | undefined, emoji: string, add: boolean, mine: boolean, imageUrl?: string): Reaction[] {
+  const out = (list ?? []).map((r) => ({ ...r }));
+  let r = out.find((x) => x.emoji === emoji);
+  if (add) {
+    if (mine && r?.me) return out;
+    if (!r) {
+      r = { emoji, count: 0, me: false, imageUrl };
+      out.push(r);
+    }
+    r.count++;
+    if (mine) r.me = true;
+  } else {
+    if (!r || (mine && !r.me)) return out;
+    r.count--;
+    if (mine) r.me = false;
+  }
+  return out.filter((x) => x.count > 0);
+}
+
+type Status = "idle" | "loading" | "ready" | "error";
+
+export interface ChatState {
+  messages: Message[]; // oldest first
+  hasMore: boolean;
+  loading: boolean;
+  loadedOnce: boolean;
+  error?: string;
+}
+
+export interface TypingUser {
+  name: string;
+  until: number;
+}
+
+export interface LogEntry {
+  id: Id;
+  scope: ScopeKey;
+  author: string;
+  content: string;
+  deletedAt?: number;
+  edits: { content: string; at: number }[];
+}
+
+interface Store {
+  backend: Backend | null;
+  me: User | null;
+  connection: ConnectionState;
+  servers: Server[];
+  serversStatus: Status;
+  serversError?: string;
+  channels: Record<Id, Channel[]>;
+  channelsStatus: Record<Id, Status>;
+  conversations: Conversation[];
+  conversationsStatus: Status;
+  conversationsError?: string;
+  chats: Record<ScopeKey, ChatState>;
+  typing: Record<ScopeKey, Record<Id, TypingUser>>;
+  unread: Record<ScopeKey, number>;
+  activeScope: ScopeKey | null;
+  selectedServerId: Id | null;
+  log: LogEntry[];
+
+  start(backend: Backend): Promise<void>;
+  stop(): void;
+  loadServers(): Promise<void>;
+  loadChannels(serverId: Id, force?: boolean): Promise<void>;
+  loadConversations(): Promise<void>;
+  selectServer(id: Id): void;
+  openChat(scope: Scope): void;
+  closeChat(key: ScopeKey): void;
+  loadOlder(key: ScopeKey): Promise<void>;
+  reloadChat(key: ScopeKey): Promise<void>;
+  send(scope: Scope, text: string, replyTo?: Message, files?: LocalFile[]): void;
+  toggleReaction(scope: Scope, msg: Message, emoji: string): void;
+  retry(msg: Message): void;
+  discard(msg: Message): void;
+  edit(scope: Scope, id: Id, text: string): void;
+  remove(scope: Scope, msg: Message): void;
+  typingPing(scope: Scope, on: boolean): void;
+  handleFrame(f: Frame): void;
+  clearLog(): void;
+}
+
+const LOG_KEY = "fog.msglog.v1";
+const MAX_LOG = 1000;
+const ACK_TIMEOUT = 15_000;
+const emptyChat = (): ChatState => ({ messages: [], hasMore: true, loading: false, loadedOnce: false });
+const ackTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const uploadedFor = new Map<string, Uploaded[]>(); // nonce -> finished uploads (reused on retry)
+let convReloadTimer: ReturnType<typeof setTimeout> | null = null;
+let logSaveTimer: ReturnType<typeof setTimeout> | null = null;
+
+const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** Insert or replace by id, keeping the list sorted (pending sends stay at the bottom). */
+function upsert(list: Message[], msg: Message): Message[] {
+  const i = list.findIndex((m) => m.id === msg.id);
+  if (i >= 0) {
+    const out = list.slice();
+    out[i] = { ...list[i], ...msg };
+    return out;
+  }
+  const out = list.slice();
+  if (isPendingId(msg.id)) {
+    out.push(msg);
+    return out;
+  }
+  let at = out.length;
+  while (at > 0 && (isPendingId(out[at - 1].id) || compareIds(out[at - 1].id, msg.id) > 0)) at--;
+  out.splice(at, 0, msg);
+  return out;
+}
+
+export const useChat = create<Store>()((set, get) => {
+  const patchChat = (key: ScopeKey, fn: (c: ChatState) => Partial<ChatState>) =>
+    set((s) => {
+      const cur = s.chats[key] ?? emptyChat();
+      return { chats: { ...s.chats, [key]: { ...cur, ...fn(cur) } } };
+    });
+
+  const saveLog = () => {
+    if (logSaveTimer) clearTimeout(logSaveTimer);
+    logSaveTimer = setTimeout(() => AsyncStorage.setItem(LOG_KEY, JSON.stringify(get().log.slice(-MAX_LOG))).catch(() => {}), 300);
+  };
+
+  const logEntry = (msg: Message, patch: (e: LogEntry) => LogEntry) =>
+    set((s) => {
+      const i = s.log.findIndex((e) => e.id === msg.id);
+      const base: LogEntry = i >= 0 ? s.log[i] : { id: msg.id, scope: msg.scope, author: msg.author.displayName, content: msg.content, edits: [] };
+      const next = patch(base);
+      const log = i >= 0 ? s.log.map((e, j) => (j === i ? next : e)) : [...s.log, next].slice(-MAX_LOG);
+      saveLog();
+      return { log };
+    });
+
+  /** A channel frame may omit server_id; find the scope from what's loaded. */
+  const channelScope = (channelId: string, serverId?: string): ScopeKey | null => {
+    if (serverId) return `c:${serverId}:${channelId}`;
+    for (const [sid, list] of Object.entries(get().channels)) if (list.some((c) => c.id === channelId)) return `c:${sid}:${channelId}`;
+    return Object.keys(get().chats).find((k) => k.startsWith("c:") && k.endsWith(`:${channelId}`)) ?? null;
+  };
+
+  const scopeOfPayload = (p: any, channelFrame: boolean): ScopeKey | null => {
+    if (channelFrame || p?.channel_id != null) {
+      const ch = p?.channel_id ?? p?.message?.channel_id;
+      return ch != null ? channelScope(String(ch), p?.server_id != null ? String(p.server_id) : p?.message?.server_id != null ? String(p.message.server_id) : undefined) : null;
+    }
+    const conv = p?.conversation_id ?? p?.message?.conversation_id;
+    return conv != null ? `d:${conv}` : null;
+  };
+
+  const isMine = (m: Message) => {
+    const me = get().me;
+    return !!me && (m.author.id === me.id || m.author.username === me.username);
+  };
+
+  const receive = (key: ScopeKey, raw: any) => {
+    const msg = toMessage(raw, key);
+    const nonce = raw?.nonce != null ? String(raw.nonce) : undefined;
+    patchChat(key, (c) => {
+      let list = c.messages;
+      // Our own send coming back: replace the pending row.
+      const pIdx = nonce ? list.findIndex((m) => m.id === pendingId(nonce)) : -1;
+      if (pIdx >= 0) {
+        if (!get().me) set({ me: msg.author });
+        list = list.filter((_, i) => i !== pIdx);
+        const t = ackTimers.get(nonce!);
+        if (t) clearTimeout(t);
+      }
+      return { messages: upsert(list, msg) };
+    });
+    // Someone who was typing just sent: clear their indicator.
+    set((s) => {
+      const t = s.typing[key];
+      if (!t || !t[msg.author.id]) return {};
+      const { [msg.author.id]: _, ...rest } = t;
+      return { typing: { ...s.typing, [key]: rest } };
+    });
+    const mine = isMine(msg);
+    if (key !== get().activeScope && !mine) set((s) => ({ unread: { ...s.unread, [key]: (s.unread[key] ?? 0) + 1 } }));
+    if (!mine) for (const fn of tapIncoming) try { fn(msg, key); } catch {}
+    if (key.startsWith("d:")) {
+      const id = key.slice(2);
+      const known = get().conversations.some((c) => c.id === id);
+      if (!known) {
+        if (convReloadTimer) clearTimeout(convReloadTimer);
+        convReloadTimer = setTimeout(() => get().loadConversations(), 800);
+      } else {
+        set((s) => {
+          const list = s.conversations.map((c) => (c.id === id ? { ...c, lastMessageId: msg.id, lastMessagePreview: msg.content, lastActivity: msg.createdAt } : c));
+          list.sort((a, b) => (b.lastActivity ?? 0) - (a.lastActivity ?? 0));
+          return { conversations: list };
+        });
+      }
+    }
+  };
+
+  const applyEdit = (key: ScopeKey | null, id: Id, content: string) => {
+    const keys = key ? [key] : Object.keys(get().chats);
+    const { showEditHistory } = useSettings.getState();
+    for (const k of keys) {
+      const old = get().chats[k]?.messages.find((m) => m.id === id);
+      if (!old || old.content === content) continue;
+      if (showEditHistory) logEntry(old, (e) => ({ ...e, content, edits: [...e.edits, { content: old.content, at: Date.now() }] }));
+      patchChat(k, (c) => ({
+        messages: c.messages.map((m) =>
+          m.id === id ? { ...m, content, editedAt: Date.now(), editHistory: showEditHistory ? [...(m.editHistory ?? []), old.content] : m.editHistory } : m
+        ),
+      }));
+    }
+  };
+
+  const applyDelete = (key: ScopeKey | null, ids: Id[]) => {
+    const keys = key ? [key] : Object.keys(get().chats);
+    const { keepDeleted } = useSettings.getState();
+    for (const k of keys) {
+      const chat = get().chats[k];
+      if (!chat) continue;
+      const hit = chat.messages.filter((m) => ids.includes(m.id));
+      if (!hit.length) continue;
+      // Message Logger: other people's deletes stay on screen, marked; yours go away.
+      const keep = keepDeleted ? hit.filter((m) => !isMine(m)) : [];
+      for (const m of keep) logEntry(m, (e) => ({ ...e, content: e.content || m.content, deletedAt: Date.now() }));
+      patchChat(k, (c) => ({
+        messages: c.messages
+          .filter((m) => !ids.includes(m.id) || keep.includes(m))
+          .map((m) => (keep.includes(m) ? { ...m, deletedKept: true } : m)),
+      }));
+    }
+  };
+
+  const applyTyping = (type: string, p: any) => {
+    const key = scopeOfPayload(p, type.startsWith("channel"));
+    if (!key) return;
+    const user = p?.user ? toUser(p.user) : null;
+    const uid = String(p?.user_id ?? user?.id ?? p?.username ?? "someone");
+    const me = get().me;
+    if (me && (uid === me.id || p?.username === me.username)) return;
+    const name = user?.displayName ?? String(p?.display_name ?? p?.username ?? "Someone");
+    set((s) => {
+      const cur = { ...(s.typing[key] ?? {}) };
+      if (/stop/.test(type)) delete cur[uid];
+      else cur[uid] = { name, until: Date.now() + 8000 };
+      return { typing: { ...s.typing, [key]: cur } };
+    });
+  };
+
+  /** Some gateways send a "ready"-style frame with everything; take what's there. */
+  const ingestSnapshot = (p: any) => {
+    if (!p || typeof p !== "object") return;
+    const meRaw = p.user ?? p.me;
+    if (meRaw && !get().me) set({ me: toUser(meRaw) });
+    const servers = listFrom(p.servers ?? p.guilds ?? [], "servers");
+    if (servers.length) {
+      set({ servers: servers.map(toServer), serversStatus: "ready" });
+      for (const s of servers) {
+        const chans = listFrom(s.channels ?? [], "channels");
+        if (chans.length) {
+          const id = String(s.id);
+          set((st) => ({ channels: { ...st.channels, [id]: chans.map((c) => toChannel(c, id)) }, channelsStatus: { ...st.channelsStatus, [id]: "ready" } }));
+        }
+      }
+    }
+    const convs = listFrom(p.conversations ?? p.dms ?? p.private_channels ?? [], "conversations");
+    if (convs.length) set({ conversations: convs.map((c) => toConversation(c, get().me?.id)), conversationsStatus: "ready" });
+  };
+
+  const patchMessage = (key: ScopeKey, id: Id, fn: (m: Message) => Message) =>
+    patchChat(key, (c) => ({ messages: c.messages.map((m) => (m.id === id ? fn(m) : m)) }));
+
+  /** Reaction frames: full lists, single adds/removes, or clears. Names vary, so match loosely. */
+  const applyReactionFrame = (type: string, p: any) => {
+    const id = p?.message_id ?? p?.message?.id;
+    if (id == null) return;
+    const msgId = String(id);
+    const key = scopeOfPayload(p, /channel/i.test(type)) ?? Object.keys(get().chats).find((k) => get().chats[k].messages.some((m) => m.id === msgId));
+    if (!key || !get().chats[key]) return;
+    const me = get().me;
+    const full = p.reactions ?? p.message?.reactions;
+    if (full) return patchMessage(key, msgId, (m) => ({ ...m, reactions: toReactions(full, me?.id) }));
+    const e = emojiOf(p.emoji ?? p.emoji_name ?? p.reaction ?? p.name);
+    if (/clear|remove_all|removed_all/i.test(type)) {
+      return patchMessage(key, msgId, (m) => ({ ...m, reactions: e ? m.reactions?.filter((r) => r.emoji !== e.emoji) : [] }));
+    }
+    if (!e) return;
+    const uid = String(p.user_id ?? p.user?.id ?? "");
+    const mine = !!me && !!uid && uid === me.id;
+    const add = !/remove|delete|unreact/i.test(type);
+    patchMessage(key, msgId, (m) => ({ ...m, reactions: bumpReaction(m.reactions, e.emoji, add, mine, e.imageUrl) }));
+  };
+
+  /** Uploads any files (with progress on the pending row), then sends. */
+  const deliver = async (scope: Scope, msg: Message) => {
+    const b = get().backend;
+    const nonce = msg.nonce;
+    if (!b || !nonce) return;
+    const key = msg.scope;
+    const files = msg.localFiles ?? [];
+    const done = uploadedFor.get(nonce) ?? [];
+    try {
+      for (let i = done.length; i < files.length; i++) {
+        const up = await b.upload(scope, files[i], (p) =>
+          patchMessage(key, msg.id, (m) => ({ ...m, attachments: m.attachments.map((a, j) => (j === i ? { ...a, progress: p } : a)) }))
+        );
+        done.push(up);
+        uploadedFor.set(nonce, done);
+      }
+    } catch (e) {
+      patchMessage(key, msg.id, (m) => ({ ...m, pending: false, failed: true, failReason: errText(e) }));
+      return;
+    }
+    scheduleAckTimeout(key, nonce);
+    b.send(scope, msg.content, nonce, msg.replyTo?.messageId, done);
+  };
+
+  const scheduleAckTimeout = (key: ScopeKey, nonce: string) => {
+    ackTimers.set(
+      nonce,
+      setTimeout(() => {
+        ackTimers.delete(nonce);
+        patchChat(key, (c) => ({ messages: c.messages.map((m) => (m.id === pendingId(nonce) ? { ...m, pending: false, failed: true } : m)) }));
+      }, ACK_TIMEOUT)
+    );
+  };
+
+  return {
+    backend: null,
+    me: null,
+    connection: "idle",
+    servers: [],
+    serversStatus: "idle",
+    channels: {},
+    channelsStatus: {},
+    conversations: [],
+    conversationsStatus: "idle",
+    chats: {},
+    typing: {},
+    unread: {},
+    activeScope: null,
+    selectedServerId: null,
+    log: [],
+
+    async start(backend) {
+      get().stop();
+      set({ backend, connection: "connecting" });
+      AsyncStorage.getItem(LOG_KEY)
+        .then((raw) => raw && set({ log: JSON.parse(raw) }))
+        .catch(() => {});
+      backend.connect(
+        (f) => get().handleFrame(f),
+        (connection) => set({ connection })
+      );
+      const me = await backend.me().catch(() => null);
+      if (get().backend !== backend) return;
+      if (me) set({ me });
+      await Promise.all([get().loadServers(), get().loadConversations()]);
+    },
+
+    stop() {
+      get().backend?.disconnect();
+      ackTimers.forEach(clearTimeout);
+      ackTimers.clear();
+      set({
+        backend: null, me: null, connection: "idle", servers: [], serversStatus: "idle", serversError: undefined,
+        channels: {}, channelsStatus: {}, conversations: [], conversationsStatus: "idle", conversationsError: undefined,
+        chats: {}, typing: {}, unread: {}, activeScope: null, selectedServerId: null,
+      });
+    },
+
+    async loadServers() {
+      const b = get().backend;
+      if (!b) return;
+      set({ serversStatus: "loading", serversError: undefined });
+      try {
+        const servers = await b.listServers();
+        if (get().backend !== b) return;
+        set({ servers, serversStatus: "ready" });
+        const sel = get().selectedServerId;
+        if (servers.length && (!sel || !servers.some((s) => s.id === sel))) get().selectServer(servers[0].id);
+      } catch (e) {
+        if (get().backend === b) set({ serversStatus: "error", serversError: errText(e) });
+      }
+    },
+
+    async loadChannels(serverId, force) {
+      const b = get().backend;
+      if (!b) return;
+      if (!force && (get().channelsStatus[serverId] === "ready" || get().channelsStatus[serverId] === "loading")) return;
+      set((s) => ({ channelsStatus: { ...s.channelsStatus, [serverId]: "loading" } }));
+      try {
+        const list = await b.listChannels(serverId);
+        if (get().backend !== b) return;
+        set((s) => ({ channels: { ...s.channels, [serverId]: list }, channelsStatus: { ...s.channelsStatus, [serverId]: "ready" } }));
+      } catch {
+        if (get().backend === b) set((s) => ({ channelsStatus: { ...s.channelsStatus, [serverId]: "error" } }));
+      }
+    },
+
+    async loadConversations() {
+      const b = get().backend;
+      if (!b) return;
+      set({ conversationsStatus: "loading", conversationsError: undefined });
+      try {
+        const conversations = await b.listConversations();
+        if (get().backend !== b) return;
+        set({ conversations, conversationsStatus: "ready" });
+      } catch (e) {
+        if (get().backend === b) set({ conversationsStatus: "error", conversationsError: errText(e) });
+      }
+    },
+
+    selectServer(id) {
+      set({ selectedServerId: id });
+      get().loadChannels(id);
+    },
+
+    openChat(scope) {
+      const key = scopeKey(scope);
+      set((s) => ({ activeScope: key, unread: { ...s.unread, [key]: 0 } }));
+      const c = get().chats[key];
+      if (!c?.loadedOnce && !c?.loading) get().reloadChat(key);
+    },
+
+    closeChat(key) {
+      if (get().activeScope === key) set({ activeScope: null });
+    },
+
+    async reloadChat(key) {
+      const b = get().backend, scope = parseScope(key);
+      if (!b || !scope) return;
+      patchChat(key, () => ({ loading: true, error: undefined }));
+      try {
+        const page = await b.loadMessages(scope);
+        patchChat(key, (c) => {
+          // Keep pending sends, live arrivals newer than the page, and logger-kept deletes.
+          const pageIds = new Set(page.messages.map((m) => m.id));
+          const newest = page.messages[page.messages.length - 1]?.id;
+          const extra = c.messages.filter((m) => !pageIds.has(m.id) && (isPendingId(m.id) || m.deletedKept || (newest && compareIds(m.id, newest) > 0)));
+          let merged = page.messages;
+          for (const m of extra) merged = upsert(merged, m);
+          return { messages: merged, hasMore: page.hasMore, loading: false, loadedOnce: true };
+        });
+      } catch (e) {
+        patchChat(key, () => ({ loading: false, loadedOnce: true, error: errText(e) }));
+      }
+    },
+
+    async loadOlder(key) {
+      const b = get().backend, scope = parseScope(key), c = get().chats[key];
+      if (!b || !scope || !c || c.loading || !c.hasMore) return;
+      const oldest = c.messages.find((m) => !isPendingId(m.id));
+      if (!oldest) return get().reloadChat(key);
+      patchChat(key, () => ({ loading: true }));
+      try {
+        const page = await b.loadMessages(scope, oldest.id);
+        patchChat(key, (cur) => {
+          let merged = cur.messages;
+          for (const m of page.messages) merged = upsert(merged, m);
+          return { messages: merged, hasMore: page.hasMore && page.messages.length > 0, loading: false };
+        });
+      } catch (e) {
+        patchChat(key, () => ({ loading: false, error: errText(e) }));
+      }
+    },
+
+    send(scope, text, replyTo, files) {
+      const b = get().backend;
+      if (!b) return;
+      const content = useSettings.getState().clearUrls ? clearUrls(text) : text;
+      const nonce = newNonce();
+      const key = scopeKey(scope);
+      const me = get().me ?? { id: "me", username: "you", displayName: "You" };
+      const msg: Message = {
+        id: pendingId(nonce), nonce, scope: key, author: me, content, createdAt: Date.now(), pending: true,
+        attachments: (files ?? []).map((f) => ({ url: f.uri, name: f.name, contentType: f.mimeType, width: f.width, height: f.height, progress: 0 })),
+        localFiles: files?.length ? files : undefined,
+        replyTo: replyTo ? { messageId: replyTo.id, authorName: replyTo.author.displayName, content: replyTo.content } : undefined,
+      };
+      patchChat(key, (c) => ({ messages: upsert(c.messages, msg) }));
+      deliver(scope, msg);
+    },
+
+    retry(msg) {
+      const scope = parseScope(msg.scope);
+      if (!scope || !msg.nonce || !get().backend) return;
+      patchMessage(msg.scope, msg.id, (m) => ({ ...m, failed: false, failReason: undefined, pending: true }));
+      deliver(scope, msg);
+    },
+
+    discard(msg) {
+      if (msg.nonce) uploadedFor.delete(msg.nonce);
+      patchChat(msg.scope, (c) => ({ messages: c.messages.filter((m) => m.id !== msg.id) }));
+    },
+
+    toggleReaction(scope, msg, emoji) {
+      const b = get().backend;
+      if (!b || isPendingId(msg.id)) return;
+      const key = scopeKey(scope);
+      const on = !msg.reactions?.find((r) => r.emoji === emoji)?.me;
+      patchMessage(key, msg.id, (m) => ({ ...m, reactions: bumpReaction(m.reactions, emoji, on, true) }));
+      b.react(scope, msg.id, emoji, on).catch(() => {
+        patchMessage(key, msg.id, (m) => ({ ...m, reactions: bumpReaction(m.reactions, emoji, !on, true) }));
+        toast("Couldn't update the reaction");
+      });
+    },
+
+    edit(scope, id, text) {
+      const content = useSettings.getState().clearUrls ? clearUrls(text) : text;
+      const key = scopeKey(scope);
+      patchChat(key, (c) => ({ messages: c.messages.map((m) => (m.id === id ? { ...m, content, editedAt: Date.now() } : m)) }));
+      get().backend?.edit(scope, id, content);
+    },
+
+    remove(scope, msg) {
+      const key = scopeKey(scope);
+      if (isPendingId(msg.id)) return get().discard(msg);
+      patchChat(key, (c) => ({ messages: c.messages.filter((m) => m.id !== msg.id) }));
+      get().backend?.remove(scope, msg.id);
+    },
+
+    typingPing(scope, on) {
+      if (useSettings.getState().silentTyping) return; // Fog "Silent Typing"
+      get().backend?.typing(scope, on);
+    },
+
+    handleFrame(f) {
+      const p = f.payload ?? {};
+      for (const fn of tapFrames) try { fn(f); } catch {}
+      if (/reaction/i.test(f.type)) return applyReactionFrame(f.type, p);
+      switch (f.type) {
+        case frames.newDm: {
+          const key = scopeOfPayload(p, false);
+          if (key) receive(key, p.message ?? p);
+          return;
+        }
+        case frames.newChannel: {
+          const key = scopeOfPayload(p, true);
+          if (key) receive(key, p.message ?? p);
+          return;
+        }
+        case frames.ack: {
+          const nonce = p.nonce != null ? String(p.nonce) : null;
+          if (!nonce) return;
+          const t = ackTimers.get(nonce);
+          if (t) clearTimeout(t);
+          ackTimers.delete(nonce);
+          const realId = p.message_id != null ? String(p.message_id) : null;
+          for (const [key, c] of Object.entries(get().chats)) {
+            const pend = c.messages.find((m) => m.id === pendingId(nonce));
+            if (!pend) continue;
+            const echo = realId ? c.messages.find((m) => m.id === realId) : undefined;
+            if (echo && !get().me) set({ me: echo.author });
+            uploadedFor.delete(nonce);
+            patchChat(key, (cur) => ({
+              messages: echo
+                ? cur.messages.filter((m) => m.id !== pend.id)
+                : upsert(cur.messages.filter((m) => m.id !== pend.id), {
+                    ...pend, id: realId ?? pend.id, pending: false, failed: false, localFiles: undefined,
+                    attachments: pend.attachments.map(({ progress: _p, ...a }) => a),
+                  }),
+            }));
+          }
+          return;
+        }
+        case frames.editedDm:
+        case frames.editedChannel:
+          if (p.message_id != null && typeof p.content === "string") applyEdit(scopeOfPayload(p, f.type === frames.editedChannel), String(p.message_id), p.content);
+          return;
+        case frames.deletedDm:
+        case frames.deletedChannel:
+          if (p.message_id != null) applyDelete(scopeOfPayload(p, f.type === frames.deletedChannel), [String(p.message_id)]);
+          return;
+        case frames.bulkDeletedDm:
+        case frames.bulkDeletedChannel:
+          if (Array.isArray(p.message_ids)) applyDelete(scopeOfPayload(p, f.type === frames.bulkDeletedChannel), p.message_ids.map(String));
+          return;
+      }
+      if (/typing/.test(f.type)) return applyTyping(f.type, p);
+      if (/ready|hello|init|snapshot|session/i.test(f.type)) ingestSnapshot(p);
+    },
+
+    clearLog() {
+      set({ log: [] });
+      AsyncStorage.removeItem(LOG_KEY).catch(() => {});
+    },
+  };
+});
+
+/** Total unread for a server (sum of its channels). */
+export const serverUnread = (unread: Record<ScopeKey, number>, serverId: Id) =>
+  Object.entries(unread).reduce((n, [k, v]) => (k.startsWith(`c:${serverId}:`) ? n + v : n), 0);
+
+export { findMessageById };
+function findMessageById(id: Id): Message | undefined {
+  for (const c of Object.values(useChat.getState().chats)) {
+    const m = c.messages.find((x) => x.id === id);
+    if (m) return m;
+  }
+}
