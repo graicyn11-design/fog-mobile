@@ -16,6 +16,10 @@ on:
         description: "Build only the iPhone file and add it to this release tag"
         required: false
         default: ""
+      ios_runner:
+        description: "Mac build machine to use for the iPhone file (try macos-26-intel when Apple-chip Macs are busy)"
+        required: false
+        default: "macos-latest"
 
 permissions:
   contents: write
@@ -112,7 +116,7 @@ jobs:
 
   ios:
     needs: unpack
-    runs-on: macos-latest
+    runs-on: ${{ inputs.ios_runner || 'macos-latest' }}
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
