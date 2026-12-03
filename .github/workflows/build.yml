@@ -1,7 +1,8 @@
 name: Build Flackle
 
-# Builds an installable Android APK and an unsigned iOS IPA. The APK is opened on an Android
-# emulator first; a release is only published if the app launches and stays open.
+# Builds an installable Android APK and an unsigned iOS IPA. The APK is published as soon as it's
+# built; it's then opened on an Android emulator, and the release gets a warning if it crashes.
+# The iPhone file is added to the release when its build finishes.
 # Uploading source.zip through the website replaces the source with its contents.
 # Run it by hand with "ios_for_release" set to a release tag (such as v1.2.0-build4) to build only
 # the iPhone file and add it to that release, for when no Mac build machine was free.
@@ -191,8 +192,8 @@ jobs:
           path: Flackle-unsigned.ipa
 
   release:
-    needs: [android, android-smoke, ios, ios-fallback]
-    if: ${{ always() && needs.android-smoke.result == 'success' }}
+    needs: [android]
+    if: ${{ !inputs.ios_for_release && needs.android.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -207,12 +208,12 @@ jobs:
         run: |
           TAG="v1.2.0-build${{ github.run_number }}"
           cat > notes.md <<'EOF'
-          **Android:** download `Flackle.apk` on your phone and open it. Allow installs from your browser or Files app if Android asks. It installs over an older Flackle and keeps you signed in. This build was opened on an Android emulator before publishing.
+          **Android:** download `Flackle.apk` on your phone and open it. Allow installs from your browser or Files app if Android asks. It installs over an older Flackle and keeps you signed in. Each build is opened on an Android emulator right after it's published; if that check finds a crash, a warning appears here.
 
           **iPhone:** `Flackle-unsigned.ipa` isn't signed by Apple, so it needs a sideloading app such as AltStore, SideStore or Sideloadly, which signs it with your own Apple ID. With a free Apple ID the app must be refreshed every 7 days.
           EOF
           if [ ! -f out/Flackle-unsigned.ipa ]; then
-            printf '\n_The iPhone file is still to come: no Mac build machine was free for this build._\n' >> notes.md
+            printf '\n_The iPhone file is still to come: it is added here when its build finishes._\n' >> notes.md
           fi
           if gh release view "$TAG" --repo "${{ github.repository }}" > /dev/null 2>&1; then
             gh release upload "$TAG" out/* --clobber --repo "${{ github.repository }}"
@@ -221,8 +222,8 @@ jobs:
           fi
 
   attach-ios:
-    needs: [ios, ios-fallback]
-    if: ${{ always() && inputs.ios_for_release && (needs.ios.result == 'success' || needs.ios-fallback.result == 'success') }}
+    needs: [ios, ios-fallback, release]
+    if: ${{ always() && (needs.ios.result == 'success' || needs.ios-fallback.result == 'success') && (inputs.ios_for_release || needs.release.result == 'success') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -233,9 +234,25 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.ios_for_release }}
+          TAG: ${{ inputs.ios_for_release || format('v1.2.0-build{0}', github.run_number) }}
         run: |
           gh release upload "$TAG" Flackle-unsigned.ipa --clobber --repo "${{ github.repository }}"
           gh release view "$TAG" --repo "${{ github.repository }}" --json body --jq .body \
             | grep -v 'The iPhone file is still to come' > notes.md
           gh release edit "$TAG" --notes-file notes.md --repo "${{ github.repository }}"
+
+  crash-warning:
+    # The emulator check runs after publishing; if the app crashed there, say so on the release.
+    needs: [android-smoke, release]
+    if: ${{ always() && needs.release.result == 'success' && needs.android-smoke.result == 'failure' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Warn on the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v1.2.0-build${{ github.run_number }}
+        run: |
+          { echo '> ⚠️ **The emulator check found a problem: this build may close when opened. Use the previous build until a fixed one is out.**'; echo; \
+            gh release view "$TAG" --repo "${{ github.repository }}" --json body --jq .body; } > notes.md
+          gh release edit "$TAG" --notes-file notes.md --prerelease --repo "${{ github.repository }}"
