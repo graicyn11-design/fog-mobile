@@ -2,6 +2,7 @@
 // folded in here. Sends are optimistic: a "pending-<nonce>" row shows at once and is swapped for
 // the real message when Flackle's message_ack (or the echo) arrives.
 
+import { AppState } from "react-native";
 import { create } from "zustand";
 
 import { frames } from "./flackle/endpoints";
@@ -29,6 +30,7 @@ import { isPendingId, newNonce, pendingId } from "./util/ids";
 
 /** Other modules (notifications, voice) listen here instead of importing back into the store. */
 export const tapFrames = new Set<(f: Frame) => void>();
+let appStateSub: { remove(): void } | null = null;
 export const tapIncoming = new Set<(m: Message, key: ScopeKey) => void>();
 
 /** Adds or removes one reaction; "mine" guards against double-counting our own echo. */
@@ -94,6 +96,10 @@ interface Store {
   closeChat(key: ScopeKey): void;
   loadOlder(key: ScopeKey): Promise<void>;
   reloadChat(key: ScopeKey): Promise<void>;
+  /** Fetches the newest messages and merges them in, keeping older pages already loaded. */
+  refreshChat(key: ScopeKey): Promise<void>;
+  /** Catches up on everything missed while the app was away (or the connection was down). */
+  resync(): void;
   send(scope: Scope, text: string, replyTo?: Message, files?: LocalFile[]): void;
   toggleReaction(scope: Scope, msg: Message, emoji: string): void;
   retry(msg: Message): void;
@@ -332,17 +338,23 @@ export const useChat = create<Store>()((set, get) => {
       get().stop();
       set({ backend, connection: "connecting" });
       let wasOpen = false;
+      // Phones pause the app (and its connection) when it's in the background or the screen is
+      // off. Coming back, fetch what was missed right away instead of showing the old copy.
+      let awaySince = 0;
+      appStateSub?.remove();
+      appStateSub = AppState.addEventListener("change", (st) => {
+        if (st === "active") {
+          if (awaySince && Date.now() - awaySince > 2000) get().resync();
+          awaySince = 0;
+        } else if (!awaySince) awaySince = Date.now();
+      });
       backend.connect(
         (f) => get().handleFrame(f),
         (connection) => {
           const before = get().connection;
           set({ connection });
           if (connection !== "open") return;
-          if (wasOpen && before !== "open") {
-            get().loadConversations();
-            const key = get().activeScope;
-            if (key) get().reloadChat(key);
-          }
+          if (wasOpen && before !== "open") get().resync();
           wasOpen = true;
         }
       );
@@ -353,6 +365,8 @@ export const useChat = create<Store>()((set, get) => {
     },
 
     stop() {
+      appStateSub?.remove();
+      appStateSub = null;
       get().backend?.disconnect();
       ackTimers.forEach(clearTimeout);
       ackTimers.clear();
@@ -414,7 +428,47 @@ export const useChat = create<Store>()((set, get) => {
       const key = scopeKey(scope);
       set((s) => ({ activeScope: key, unread: { ...s.unread, [key]: 0 } }));
       const c = get().chats[key];
-      if (!c?.loadedOnce && !c?.loading) get().reloadChat(key);
+      // A chat opened before may be out of date (new messages while it was closed or the app was
+      // away), so it's always refreshed; the saved copy shows in the meantime.
+      if (!c?.loadedOnce) {
+        if (!c?.loading) get().reloadChat(key);
+      } else get().refreshChat(key);
+    },
+
+    resync() {
+      if (!get().backend) return;
+      get().loadConversations();
+      const key = get().activeScope;
+      if (key) get().refreshChat(key);
+    },
+
+    async refreshChat(key) {
+      const b = get().backend, scope = parseScope(key), c = get().chats[key];
+      if (!b || !scope) return;
+      if (!c?.loadedOnce) return get().reloadChat(key);
+      try {
+        const page = await b.loadMessages(scope);
+        if (get().backend !== b) return;
+        patchChat(key, (cur) => {
+          const pageIds = new Set(page.messages.map((m) => m.id));
+          const oldestOnPage = page.messages[0]?.id;
+          const newestOnPage = page.messages[page.messages.length - 1]?.id;
+          const real = cur.messages.filter((m) => !isPendingId(m.id));
+          const newestCached = real[real.length - 1]?.id;
+          // If more arrived than one page holds, the saved copy no longer connects to the new
+          // page: start over from the page so there's no hole in the middle.
+          const connects = !oldestOnPage || (!!newestCached && compareIds(newestCached, oldestOnPage) >= 0);
+          let merged: Message[] = connects && oldestOnPage ? real.filter((m) => compareIds(m.id, oldestOnPage) < 0) : [];
+          for (const m of page.messages) merged = upsert(merged, m);
+          // Keep live arrivals newer than the page, and sends still on their way.
+          for (const m of cur.messages) {
+            if (isPendingId(m.id) || (!pageIds.has(m.id) && newestOnPage && compareIds(m.id, newestOnPage) > 0)) merged = upsert(merged, m);
+          }
+          return { messages: merged, hasMore: connects ? cur.hasMore || page.hasMore : page.hasMore, error: undefined };
+        });
+      } catch {
+        // Keep showing the saved copy; the connection banner says if something is wrong.
+      }
     },
 
     closeChat(key) {

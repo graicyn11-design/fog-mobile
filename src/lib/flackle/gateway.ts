@@ -104,12 +104,22 @@ export class Gateway implements Transport {
     if (this.isOpen && ids.length) this.send({ type: frames.subscribeServers, payload: { server_ids: ids } });
   }
 
+  private awaySince = 0;
+
   private onAppState = (s: AppStateStatus) => {
-    if (s !== "active" || this.stopped) return;
-    // Phones pause sockets in the background; check it right away when the app comes back.
-    if (!this.ws || this.ws.readyState > WebSocket.OPEN) {
+    if (this.stopped) return;
+    if (s !== "active") {
+      if (!this.awaySince) this.awaySince = Date.now();
+      return;
+    }
+    const away = this.awaySince ? Date.now() - this.awaySince : 0;
+    this.awaySince = 0;
+    // Phones pause sockets in the background, and one can look open while it's actually dead.
+    // After more than a few seconds away, open a fresh one right away instead of waiting for the
+    // heartbeat to notice.
+    if (!this.ws || this.ws.readyState > WebSocket.OPEN || away > 10_000) {
       this.attempts = 0;
-      void this.open();
+      this.reconnectNow();
     } else if (this.isOpen) this.ping();
   };
 
