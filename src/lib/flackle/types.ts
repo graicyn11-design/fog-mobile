@@ -16,6 +16,24 @@ export interface Server {
   iconUrl?: string;
 }
 
+/** A folder in the server list, as arranged on Flackle. */
+export interface ServerFolder {
+  id: Id;
+  name: string;
+  color?: string;
+  emoji?: string;
+  serverIds: Id[];
+}
+
+/** One spot in the server list: a server on its own, or a folder of servers. */
+export type RailItem = { kind: "server"; id: Id } | { kind: "folder"; folder: ServerFolder };
+
+/** How servers are arranged on Flackle: folders, and each server's folder and position. */
+export interface ServerLayout {
+  folders: { id: Id; name: string; color?: string; emoji?: string; railPosition: number }[];
+  placement: Record<Id, { folderId?: Id; position: number }>;
+}
+
 export type ChannelKind = "text" | "voice" | "category" | "other";
 
 export interface Channel {
@@ -220,6 +238,8 @@ export interface Backend {
   typing(scope: Scope, on: boolean): void;
   /** Tells Flackle everything up to messageId has been read, so other devices clear it too. */
   markRead(scope: Scope, messageId: Id): void;
+  /** Folders and the order of servers, if the backend knows them. */
+  serverLayout?(): Promise<ServerLayout>;
   /** Server channels with unread messages or mentions. */
   unreadChannels(): Promise<ChannelUnread[]>;
   react(scope: Scope, messageId: Id, emoji: string, on: boolean): Promise<void>;

@@ -174,6 +174,20 @@ export class DemoBackend implements Backend {
 
   markRead(_scope: Scope, _messageId: Id) {}
 
+  async serverLayout() {
+    // A folder like the ones people make on Flackle, so the demo shows it.
+    return {
+      folders: [{ id: "f1", name: "Hobbies", color: "#3ba55d", railPosition: 1 }],
+      placement: {
+        "2001": { position: 0 },
+        "2002": { folderId: "f1", position: 0 },
+        "2003": { folderId: "f1", position: 1 },
+        "2004": { position: 2 },
+        "2099": { position: 3 },
+      },
+    };
+  }
+
   async unreadChannels(): Promise<ChannelUnread[]> {
     // One unread channel with a mention, so the demo shows both kinds of badge.
     return [{ serverId: "2001", channelId: "3002", unread: 2, mentions: 1 }];

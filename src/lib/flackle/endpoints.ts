@@ -33,6 +33,8 @@ export const paths = {
   dmAttachments: "/api/conversations/:id/attachments",
   // CONFIRMED: { klipy: { app_key, customer_id }, folders, saved }
   gifConfig: "/api/gifs",
+  /** { folders: [{ id, name, color, emoji, position, rail_position }], server_settings: [{ server_id, folder_id, position, … }] }. CONFIRMED */
+  serverSettings: "/api/servers/@me/settings",
   /** { channels: [{ server_id, channel_id, unread_count, mention_count, … }] }. CONFIRMED */
   unreadSummary: "/api/servers/@me/unread-summary",
 };

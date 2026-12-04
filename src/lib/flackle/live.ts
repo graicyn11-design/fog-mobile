@@ -15,6 +15,7 @@ import {
   type Channel,
   type ChannelUnread,
   type ConnectionState,
+  type ServerLayout,
   type Frame,
   type Gif,
   type Id,
@@ -138,6 +139,25 @@ export class LiveBackend implements Backend {
   markRead(scope: Scope, messageId: Id) {
     const type = scope.kind === "dm" ? frames.markReadDm : frames.markReadChannel;
     this.gateway?.send({ type, payload: { ...scopeFields(scope), message_id: messageId } });
+  }
+
+  async serverLayout(): Promise<ServerLayout> {
+    const json = await this.rest.request(paths.serverSettings);
+    const folders = listFrom(json, "folders")
+      .filter((f) => f?.id != null)
+      .map((f) => ({
+        id: String(f.id),
+        name: String(f.name ?? ""),
+        color: typeof f.color === "string" && f.color ? f.color : undefined,
+        emoji: typeof f.emoji === "string" && f.emoji ? f.emoji : undefined,
+        railPosition: Number(f.rail_position ?? f.position ?? 0) || 0,
+      }));
+    const placement: ServerLayout["placement"] = {};
+    for (const s of listFrom(json, "server_settings")) {
+      if (s?.server_id == null) continue;
+      placement[String(s.server_id)] = { folderId: s.folder_id ? String(s.folder_id) : undefined, position: Number(s.position ?? 0) || 0 };
+    }
+    return { folders, placement };
   }
 
   async unreadChannels(): Promise<ChannelUnread[]> {

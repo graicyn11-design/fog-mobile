@@ -11,6 +11,7 @@ import { ImageViewer } from "../components/ImageViewer";
 import { IncomingCallCard, VoiceHost } from "../components/Voice";
 import { useAuth } from "../lib/auth";
 import "../lib/backgroundCheck"; // defines the background task at startup, as required
+import "../lib/ringing"; // rings for incoming calls
 import { useSettings } from "../lib/settings";
 import { useTheme } from "../lib/theme/useTheme";
 import { useToast } from "../lib/toast";

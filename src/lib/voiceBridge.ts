@@ -6,7 +6,11 @@
 //   join(scope, { ring }) with scope { kind: "guild", serverId, channelId } or { kind: "dm", conversationId }
 //   leave(), toggleMute(), toggleDeafen(); state.connection.status says "connecting" / "connected" / "failed".
 // If that store can't be found (Flackle changed its code), the older fallback clicks the channel
-// on the page instead. Audio levels come from measuring the real audio tracks either way.
+// on the page instead. Audio levels come from the call's own statistics either way.
+//
+// Echo: Flackle's default voice settings turn echo cancellation off (fine on a PC with
+// headphones). On a phone the call plays out of the speaker right next to the mic, so that loops
+// your voice back to everyone. The mic request is rewritten to always cancel echo and noise.
 
 export const VOICE_BRIDGE = `
 (function () {
@@ -25,27 +29,28 @@ export const VOICE_BRIDGE = `
     return null;
   };
 
-  // ---- audio levels (from the real tracks) ----
-  var ctx = null, levels = { self: 0, remote: 0 };
-  var watchLevel = function (stream, kind) {
+  // ---- audio levels (from the call's statistics) ----
+  // Measured with getStats rather than an extra audio graph: on phones a second audio context
+  // can pull the call's sound onto the media route, where echo cancellation can't hear it.
+  var reading = false;
+  setInterval(async function () {
+    if (state !== "connected" || reading) return;
+    reading = true;
+    var self = 0, remote = 0;
     try {
-      ctx = ctx || new (window.AudioContext || window.webkitAudioContext)();
-      if (ctx.state === "suspended") ctx.resume();
-      var an = ctx.createAnalyser();
-      an.fftSize = 512;
-      ctx.createMediaStreamSource(stream).connect(an);
-      var buf = new Uint8Array(an.fftSize);
-      setInterval(function () {
-        an.getByteTimeDomainData(buf);
-        var sum = 0;
-        for (var i = 0; i < buf.length; i++) { var v = (buf[i] - 128) / 128; sum += v * v; }
-        levels[kind] = Math.max(levels[kind] * 0.6, Math.sqrt(sum / buf.length));
-      }, 120);
+      for (var i = 0; i < pcs.length; i++) {
+        var pc = pcs[i];
+        if (pc.connectionState === "closed") continue;
+        var stats = await pc.getStats();
+        stats.forEach(function (r) {
+          if (r.kind !== "audio" || typeof r.audioLevel !== "number") return;
+          if (r.type === "media-source") self = Math.max(self, r.audioLevel);
+          else if (r.type === "inbound-rtp") remote = Math.max(remote, r.audioLevel);
+        });
+      }
     } catch (e) {}
-  };
-  setInterval(function () {
-    if (state === "connected") post("levels", { self: muted || deafened ? 0 : levels.self, remote: deafened ? 0 : levels.remote });
-    levels.self *= 0.5; levels.remote *= 0.5;
+    reading = false;
+    post("levels", { self: muted || deafened ? 0 : self, remote: deafened ? 0 : remote });
   }, 300);
 
   // ---- keep the hidden page light ----
@@ -62,14 +67,35 @@ export const VOICE_BRIDGE = `
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", quiet); else quiet();
 
   // ---- hooks installed before Flackle's scripts run ----
+  // Always cancel echo and noise, in mono: a phone's speaker is right next to its mic.
+  var phoneAudio = function (a) {
+    var o = a && typeof a === "object" ? Object.assign({}, a) : {};
+    o.echoCancellation = true;
+    o.noiseSuppression = true;
+    o.autoGainControl = true;
+    o.channelCount = { ideal: 1 };
+    return o;
+  };
   var md = navigator.mediaDevices;
   if (md && md.getUserMedia) {
     var gum = md.getUserMedia.bind(md);
     md.getUserMedia = function (c) {
-      return gum(c).then(function (s) { localStreams.push(s); watchLevel(s, "self"); return s; },
+      try { if (c && c.audio) c = Object.assign({}, c, { audio: phoneAudio(c.audio) }); } catch (e) {}
+      return gum(c).then(function (s) { localStreams.push(s); return s; },
         function (err) { post("error", { reason: "mic", message: String((err && err.name) || err) }); throw err; });
     };
   }
+  // ...including when the page changes settings on a mic that's already open.
+  try {
+    var MST = window.MediaStreamTrack && window.MediaStreamTrack.prototype;
+    if (MST && MST.applyConstraints) {
+      var nativeApply = MST.applyConstraints;
+      MST.applyConstraints = function (c) {
+        try { if (this.kind === "audio") c = phoneAudio(c); } catch (e) {}
+        return nativeApply.call(this, c);
+      };
+    }
+  } catch (e) {}
   if (window.RTCPeerConnection) {
     var NativePC = window.RTCPeerConnection;
     window.RTCPeerConnection = new Proxy(NativePC, {
@@ -81,7 +107,7 @@ export const VOICE_BRIDGE = `
           // this is most of the delay you hear on phones.
           try { if (e.receiver) { if ("jitterBufferTarget" in e.receiver) e.receiver.jitterBufferTarget = 0; if ("playoutDelayHint" in e.receiver) e.receiver.playoutDelayHint = 0; } } catch (x) {}
           var s = (e.streams && e.streams[0]) || new MediaStream([e.track]);
-          if (remoteStreams.indexOf(s) < 0) { remoteStreams.push(s); watchLevel(s, "remote"); }
+          if (remoteStreams.indexOf(s) < 0) remoteStreams.push(s);
         });
         return pc;
       }

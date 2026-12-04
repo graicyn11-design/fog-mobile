@@ -29,6 +29,8 @@ These notes come from Fog Client's injected scripts (`core.js`, `message-logger.
 - **Socket:** `GET /api/ws/url` → `{ url, ticket }`. Connect to `url?ticket=…&sendq=1&tab=<uuid>`. Each ticket is good for one connection.
   - The server sends `hello` first, with `v`, `session_id`, `presences`, `activities`, `queued_sends`, `released_sends`.
   - Send `subscribe_servers { server_ids }` after opening, or server channel events don't arrive.
+- **Server list:** `GET /api/servers/@me/settings` → `{ folders: [{ id, name, color, emoji, position, rail_position }], server_settings: [{ server_id, folder_id, position, notification_level, muted_until, … }] }`. Servers outside folders are ordered by `position`, and folders by `rail_position`, in the same list. `server_rail_updated` arrives when that changes.
+- **Calls:** `call_ring { conversation_id, initiator, participants, video, expires_in_ms }` and `call_ring_cancel`. Decline is `POST /api/conversations/{id}/voice/decline`. Flackle's default voice settings have `echoCancellation: false`; the app forces it on.
 - **Read state:**
   - DMs: conversations carry `unread_count`, which is left out when it's 0.
   - Channels: `GET /api/servers/@me/unread-summary` → `{ channels: [{ server_id, channel_id, unread_count, mention_count, blocked_unread_count, blocked_mention_count }] }`. `/api/entry` has the same list as `servers.unread_channels`.

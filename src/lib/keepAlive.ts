@@ -19,9 +19,16 @@ interface KeepAliveModule {
   start(title: string, text: string): boolean;
   stop(): boolean;
   isRunning(): boolean;
+  /** Rings for an incoming call: in the app (inApp) or as a call notification with Answer/Decline. */
+  ringCall(title: string, text: string, conversationId: string, timeoutMs: number, inApp: boolean): boolean;
+  stopRing(): boolean;
+  addListener(event: "onCallAction", fn: (e: { action: string; conversationId: string }) => void): { remove(): void };
 }
 
 const native = Platform.OS === "android" ? requireOptionalNativeModule<KeepAliveModule>("KeepAlive") : null;
+
+/** The Android module (also used for call ringing), or null. */
+export const keepAliveNative = native;
 const TASK = "FlackleKeepAlive";
 
 /** Whether this build can stay connected in the background. */

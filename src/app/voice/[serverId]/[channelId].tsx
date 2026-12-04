@@ -1,4 +1,5 @@
-import { Stack, useLocalSearchParams } from "expo-router";
+import { Stack, useLocalSearchParams, useRouter } from "expo-router";
+import { useEffect } from "react";
 import { ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -11,7 +12,8 @@ import { callParticipants, useVoice } from "../../../lib/voice";
 export default function VoiceScreen() {
   const t = useTheme();
   const insets = useSafeAreaInsets();
-  const { serverId, channelId } = useLocalSearchParams<{ serverId: string; channelId: string }>();
+  const router = useRouter();
+  const { serverId, channelId, answer } = useLocalSearchParams<{ serverId: string; channelId: string; answer?: string }>();
   // serverId "dm" means a call in a DM or group DM; channelId is then the conversation id.
   const isDm = serverId === "dm";
   const channel = useChat((s) => (isDm ? undefined : s.channels[serverId]?.find((c) => c.id === channelId)));
@@ -24,6 +26,17 @@ export default function VoiceScreen() {
   const people = here ? callParticipants(v, me?.id, me?.displayName) : others;
   const name = (isDm ? conv?.name : channel?.name) ?? v.channelName ?? (isDm ? "Call" : "Voice");
   const alone = here && v.status === "connected" && isDm && people.length <= 1;
+  // "Answer" on the call notification opens this screen with answer=1.
+  useEffect(() => {
+    if (!isDm || answer !== "1") return;
+    router.setParams({ answer: undefined });
+    const cur = useVoice.getState();
+    if (cur.incoming?.conversationId === channelId) cur.answer();
+    else if (cur.status === "idle" || cur.channelId !== channelId) cur.callDm({ id: channelId, name: conv?.name ?? cur.channelName ?? "Call" }, false);
+    // Only when opened from the notification.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [answer, channelId, isDm]);
+
   const join = () => {
     if (isDm) v.callDm({ id: channelId, name });
     else if (channel) v.join(server, channel);

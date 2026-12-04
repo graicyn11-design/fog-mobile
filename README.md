@@ -21,7 +21,8 @@ Every push to `main` builds both apps on GitHub and, if the Android build opens 
 - **Photos and GIFs full screen:** tap one to open it. Pinch or double-tap to zoom, drag to look around, swipe down to close.
 - **Photos and files:** send from your library, the camera or Files, with a preview first and upload progress.
 - **Reactions:** quick reactions on long press, a full emoji picker, and tap a reaction to add or remove yours.
-- **Voice channels and calls:** see who's in each voice channel and join with one tap. Call anyone from a DM with the phone button, and answer or decline incoming calls. Mute, deafen and leave controls, speaking rings, and an in-call bar on every screen.
+- **Voice channels and calls:** see who's in each voice channel and join with one tap. Call anyone from a DM with the phone button. Incoming calls ring like a phone call: the ringtone and an Answer/Decline card in the app, and on Android a ringing call notification with Decline and Answer when the app is in the background. Echo and noise cancellation are always on for the mic. Mute, deafen and leave controls, speaking rings, and an in-call bar on every screen.
+- **Server folders:** the server list matches Flackle's order and folders. Tap a folder to open or close it. Servers joined, left or moved on another device show up when you come back to the app.
 - **Notifications:**
   - banners while the app is open
   - on Android, instant notifications in the background and with the app swiped away ("Stay connected in the background", a foreground service in `modules/keep-alive`)

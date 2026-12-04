@@ -218,8 +218,7 @@ export const useVoice = create<VoiceStore>()((set, get) => {
       const inc = get().incoming;
       if (!inc) return;
       set({ incoming: null });
-      const b: any = useChat.getState().backend;
-      if (b?.kind === "live") b.rest.call(`/api/conversations/${inc.conversationId}/voice/decline`, { method: "POST" }).catch(() => {});
+      declineCall(inc.conversationId);
     },
 
     leave() {
@@ -351,6 +350,12 @@ export const useVoice = create<VoiceStore>()((set, get) => {
     },
   };
 });
+
+/** Tells Flackle you declined a call (it stops ringing on your other devices too). */
+export function declineCall(conversationId: string) {
+  const b: any = useChat.getState().backend;
+  if (b?.kind === "live") b.rest.call(`/api/conversations/${conversationId}/voice/decline`, { method: "POST" }).catch(() => {});
+}
 
 // Voice state frames also arrive on the app's own Flackle socket, and so do incoming DM calls.
 tapFrames.add((f) => {

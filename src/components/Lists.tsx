@@ -1,9 +1,13 @@
 // Server rail, channel list and DM list.
 
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useMemo, useState } from "react";
 import { FlatList, Pressable, RefreshControl, ScrollView, SectionList, Text, TextInput, View } from "react-native";
 
-import type { Channel, Conversation, Id } from "../lib/flackle/types";
+import { create } from "zustand";
+import { createJSONStorage, persist } from "zustand/middleware";
+
+import type { Channel, Conversation, Id, Server } from "../lib/flackle/types";
 import { useSettings } from "../lib/settings";
 import { serverUnread, useChat } from "../lib/store";
 import { previewOf } from "../lib/flackle/gifs";
@@ -12,44 +16,131 @@ import { shortStamp } from "../lib/util/format";
 import { useVoice } from "../lib/voice";
 import { Avatar, Badge, Button, EmptyState, Icon, Loading } from "./ui";
 
+/** Which server folders are open (kept between launches, like Discord). */
+const useOpenFolders = create<{ open: Record<string, boolean>; toggle(id: string): void }>()(
+  persist(
+    (set) => ({ open: {}, toggle: (id) => set((s) => ({ open: { ...s.open, [id]: !s.open[id] } })) }),
+    { name: "flackle.folders.v1", storage: createJSONStorage(() => AsyncStorage) }
+  )
+);
+
+/** A folder's color with some transparency, for its background. */
+function tint(color: string | undefined, fallback: string, alpha: number) {
+  const c = color && /^#[0-9a-f]{6}$/i.test(color) ? color : fallback;
+  if (!/^#[0-9a-f]{6}$/i.test(c)) return c;
+  return c + Math.round(alpha * 255).toString(16).padStart(2, "0");
+}
+
+function RailServer({ server, active, unreadCount, pings, onPress }: { server: Server; active: boolean; unreadCount: number; pings: number; onPress: () => void }) {
+  const t = useTheme();
+  const size = 48;
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={`${server.name}${pings ? `, ${pings} ${pings === 1 ? "mention" : "mentions"}` : unreadCount ? ", unread messages" : ""}`}
+      accessibilityState={{ selected: active }}
+    >
+      <View style={{ flexDirection: "row", alignItems: "center" }}>
+        <View style={{ position: "absolute", left: -t.s(12), width: 4, borderRadius: 2, height: active ? t.s(36) : unreadCount ? t.s(8) : 0, backgroundColor: t.c.text }} />
+        <View style={{ borderRadius: t.s(16), borderWidth: 2, borderColor: active ? t.c.accent : "transparent", padding: 2 }}>
+          <Avatar name={server.name} url={server.iconUrl} size={size - 6} square />
+        </View>
+        {pings ? (
+          <View style={{ position: "absolute", right: -t.s(4), bottom: -t.s(2) }}>
+            <Badge count={pings} />
+          </View>
+        ) : null}
+      </View>
+    </Pressable>
+  );
+}
+
+/** Server icons down the left edge, with folders, in the same order as on Flackle. */
 export function ServerRail() {
   const t = useTheme();
   const servers = useChat((s) => s.servers);
+  const rail = useChat((s) => s.rail);
   const selected = useChat((s) => s.selectedServerId);
   const select = useChat((s) => s.selectServer);
   const unread = useChat((s) => s.unread);
   const mentions = useChat((s) => s.mentions);
+  const open = useOpenFolders((s) => s.open);
+  const toggle = useOpenFolders((s) => s.toggle);
+  const byId = useMemo(() => new Map(servers.map((s) => [s.id, s])), [servers]);
+  const items = rail.length ? rail : servers.map((s) => ({ kind: "server" as const, id: s.id }));
   const size = 48;
+
+  const serverButton = (id: Id) => {
+    const s = byId.get(id);
+    if (!s) return null;
+    // Like Discord: a small pill for unread, a red number only for pings.
+    return <RailServer key={id} server={s} active={id === selected} unreadCount={serverUnread(unread, id)} pings={serverUnread(mentions, id)} onPress={() => select(id)} />;
+  };
+
   return (
     <ScrollView
       style={{ width: t.s(72), backgroundColor: t.c.rail, flexGrow: 0 }}
       contentContainerStyle={{ alignItems: "center", paddingVertical: t.s(12), gap: t.s(10) }}
       showsVerticalScrollIndicator={false}
     >
-      {servers.map((s) => {
-        const active = s.id === selected;
-        // Like Discord: a small pill for unread, a red number only for pings.
-        const n = serverUnread(unread, s.id);
-        const pings = serverUnread(mentions, s.id);
-        return (
-          <Pressable key={s.id} onPress={() => select(s.id)} accessibilityRole="button" accessibilityLabel={`${s.name}${pings ? `, ${pings} ${pings === 1 ? "mention" : "mentions"}` : n ? ", unread messages" : ""}`} accessibilityState={{ selected: active }}>
+      {items.map((item) => {
+        if (item.kind === "server") return serverButton(item.id);
+        const f = item.folder;
+        const isOpen = !!open[f.id];
+        const members = f.serverIds.map((id) => byId.get(id)).filter((x): x is Server => !!x);
+        const n = f.serverIds.reduce((a, id) => a + serverUnread(unread, id), 0);
+        const pings = f.serverIds.reduce((a, id) => a + serverUnread(mentions, id), 0);
+        const holdsSelected = !!selected && f.serverIds.includes(selected);
+        const color = tint(f.color, t.c.accent, 1);
+        const label = f.name || "Folder";
+        const header = (
+          <Pressable
+            onPress={() => toggle(f.id)}
+            accessibilityRole="button"
+            accessibilityLabel={`Folder ${label}, ${members.length} servers${!isOpen && pings ? `, ${pings} ${pings === 1 ? "mention" : "mentions"}` : !isOpen && n ? ", unread messages" : ""}`}
+            accessibilityState={{ expanded: isOpen }}
+          >
             <View style={{ flexDirection: "row", alignItems: "center" }}>
+              {!isOpen ? (
+                <View style={{ position: "absolute", left: -t.s(12), width: 4, borderRadius: 2, height: holdsSelected ? t.s(36) : n ? t.s(8) : 0, backgroundColor: t.c.text }} />
+              ) : null}
               <View
                 style={{
-                  position: "absolute", left: -t.s(12), width: 4, borderRadius: 2,
-                  height: active ? t.s(36) : n ? t.s(8) : 0, backgroundColor: t.c.text,
+                  width: t.s(size - 2), height: t.s(size - 2), borderRadius: t.s(15),
+                  backgroundColor: tint(f.color, t.c.accent, isOpen ? 0 : 0.28),
+                  alignItems: "center", justifyContent: "center", padding: t.s(5),
                 }}
-              />
-              <View style={{ borderRadius: t.s(16), borderWidth: 2, borderColor: active ? t.c.accent : "transparent", padding: 2 }}>
-                <Avatar name={s.name} url={s.iconUrl} size={size - 6} square />
+              >
+                {isOpen ? (
+                  <Icon name="folder" size={26} color={color} />
+                ) : f.emoji ? (
+                  <Text style={{ fontSize: t.f(22) }} allowFontScaling={false}>{f.emoji}</Text>
+                ) : (
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: t.s(3), width: t.s(36), justifyContent: "center" }}>
+                    {members.slice(0, 4).map((m) => (
+                      <Avatar key={m.id} name={m.name} url={m.iconUrl} size={16} square />
+                    ))}
+                  </View>
+                )}
               </View>
-              {pings ? (
+              {!isOpen && pings ? (
                 <View style={{ position: "absolute", right: -t.s(4), bottom: -t.s(2) }}>
                   <Badge count={pings} />
                 </View>
               ) : null}
             </View>
           </Pressable>
+        );
+        if (!isOpen) return <View key={`folder-${f.id}`}>{header}</View>;
+        return (
+          <View
+            key={`folder-${f.id}`}
+            style={{ alignItems: "center", gap: t.s(10), paddingVertical: t.s(6), paddingHorizontal: t.s(2), borderRadius: t.s(18), backgroundColor: tint(f.color, t.c.accent, 0.16) }}
+          >
+            {header}
+            {f.serverIds.map(serverButton)}
+          </View>
         );
       })}
     </ScrollView>

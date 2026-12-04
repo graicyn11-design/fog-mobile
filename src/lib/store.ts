@@ -19,16 +19,47 @@ import {
   type LocalFile,
   type MediaRef,
   type Message,
+  type RailItem,
   type Reaction,
   type Scope,
   type ScopeKey,
   type Server,
+  type ServerLayout,
   type Uploaded,
   type User,
 } from "./flackle/types";
 import { opt, pluginOn, transformOutgoing } from "./fog";
 import { toast } from "./toast";
 import { isPendingId, newNonce, pendingId } from "./util/ids";
+
+/**
+ * Orders the server list like Flackle: servers and folders by their spot in the list, servers in
+ * each folder by their spot in the folder. Servers Flackle hasn't placed yet (just joined) go on
+ * top, the way new servers appear on PC.
+ */
+export function buildRail(servers: Server[], layout?: ServerLayout): RailItem[] {
+  if (!layout) return servers.map((s) => ({ kind: "server", id: s.id }));
+  const order = new Map(servers.map((s, i) => [s.id, i]));
+  const known = new Map(layout.folders.map((f) => [f.id, f]));
+  const inFolder = new Map<Id, Id[]>();
+  const top: { pos: number; order: number; item: RailItem }[] = [];
+  for (const s of servers) {
+    const place = layout.placement[s.id];
+    if (place?.folderId && known.has(place.folderId)) {
+      const list = inFolder.get(place.folderId) ?? [];
+      list.push(s.id);
+      inFolder.set(place.folderId, list);
+    } else top.push({ pos: place ? place.position : -1, order: order.get(s.id) ?? 0, item: { kind: "server", id: s.id } });
+  }
+  for (const f of layout.folders) {
+    const ids = (inFolder.get(f.id) ?? []).sort(
+      (a, b) => (layout.placement[a]?.position ?? 0) - (layout.placement[b]?.position ?? 0) || (order.get(a) ?? 0) - (order.get(b) ?? 0)
+    );
+    if (!ids.length) continue; // empty folders aren't shown
+    top.push({ pos: f.railPosition, order: servers.length, item: { kind: "folder", folder: { id: f.id, name: f.name, color: f.color, emoji: f.emoji, serverIds: ids } } });
+  }
+  return top.sort((a, b) => a.pos - b.pos || a.order - b.order).map((x) => x.item);
+}
 
 /** Other modules (notifications, voice) listen here instead of importing back into the store. */
 export const tapFrames = new Set<(f: Frame) => void>();
@@ -83,6 +114,8 @@ interface Store {
   me: User | null;
   connection: ConnectionState;
   servers: Server[];
+  /** The server list in Flackle's order, with folders. */
+  rail: RailItem[];
   serversStatus: Status;
   serversError?: string;
   channels: Record<Id, Channel[]>;
@@ -103,7 +136,8 @@ interface Store {
 
   start(backend: Backend): Promise<void>;
   stop(): void;
-  loadServers(): Promise<void>;
+  /** quiet: refresh in place, without a loading state (and keep the list if it fails). */
+  loadServers(quiet?: boolean): Promise<void>;
   loadChannels(serverId: Id, force?: boolean): Promise<void>;
   loadConversations(): Promise<void>;
   /** Loads which server channels are unread or have pings. */
@@ -134,6 +168,8 @@ const emptyChat = (): ChatState => ({ messages: [], hasMore: true, loading: fals
 const ackTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const uploadedFor = new Map<string, Uploaded[]>(); // nonce -> finished uploads (reused on retry)
 let convReloadTimer: ReturnType<typeof setTimeout> | null = null;
+let serverReloadTimer: ReturnType<typeof setTimeout> | null = null;
+let lastLayout: ServerLayout | undefined;
 /** Newest message id reported to Flackle as read, per chat. */
 const lastMarked = new Map<ScopeKey, Id>();
 const markTimers = new Map<ScopeKey, ReturnType<typeof setTimeout>>();
@@ -288,7 +324,8 @@ export const useChat = create<Store>()((set, get) => {
     if (meRaw && !get().me) set({ me: toUser(meRaw) });
     const servers = listFrom(p.servers ?? p.guilds ?? [], "servers");
     if (servers.length) {
-      set({ servers: servers.map(toServer), serversStatus: "ready" });
+      const list = servers.map(toServer);
+      set({ servers: list, rail: buildRail(list, lastLayout), serversStatus: "ready" });
       for (const s of servers) {
         const chans = listFrom(s.channels ?? [], "channels");
         if (chans.length) {
@@ -364,6 +401,7 @@ export const useChat = create<Store>()((set, get) => {
     me: null,
     connection: "idle",
     servers: [],
+    rail: [],
     serversStatus: "idle",
     channels: {},
     channelsStatus: {},
@@ -415,28 +453,36 @@ export const useChat = create<Store>()((set, get) => {
       markTimers.forEach(clearTimeout);
       markTimers.clear();
       lastMarked.clear();
+      if (serverReloadTimer) clearTimeout(serverReloadTimer);
+      serverReloadTimer = null;
+      lastLayout = undefined;
       get().backend?.disconnect();
       ackTimers.forEach(clearTimeout);
       ackTimers.clear();
       set({
-        backend: null, me: null, connection: "idle", servers: [], serversStatus: "idle", serversError: undefined,
+        backend: null, me: null, connection: "idle", servers: [], rail: [], serversStatus: "idle", serversError: undefined,
         channels: {}, channelsStatus: {}, conversations: [], conversationsStatus: "idle", conversationsError: undefined,
         chats: {}, typing: {}, unread: {}, mentions: {}, readSynced: false, activeScope: null, selectedServerId: null,
       });
     },
 
-    async loadServers() {
+    async loadServers(quiet = false) {
       const b = get().backend;
       if (!b) return;
-      set({ serversStatus: "loading", serversError: undefined });
+      if (!quiet || get().serversStatus !== "ready") set({ serversStatus: "loading", serversError: undefined });
       try {
-        const servers = await b.listServers();
+        const [servers, layout] = await Promise.all([b.listServers(), b.serverLayout ? b.serverLayout().catch(() => lastLayout) : undefined]);
         if (get().backend !== b) return;
-        set({ servers, serversStatus: "ready" });
+        lastLayout = layout;
+        const rail = buildRail(servers, layout);
+        set({ servers, rail, serversStatus: "ready" });
         const sel = get().selectedServerId;
-        if (servers.length && (!sel || !servers.some((s) => s.id === sel))) get().selectServer(servers[0].id);
+        if (servers.length && (!sel || !servers.some((s) => s.id === sel))) {
+          const first = rail[0];
+          get().selectServer(first?.kind === "folder" ? first.folder.serverIds[0] : first?.id ?? servers[0].id);
+        }
       } catch (e) {
-        if (get().backend === b) set({ serversStatus: "error", serversError: errText(e) });
+        if (get().backend === b && !(quiet && get().serversStatus === "ready")) set({ serversStatus: "error", serversError: errText(e) });
       }
     },
 
@@ -545,6 +591,7 @@ export const useChat = create<Store>()((set, get) => {
       if (!get().backend) return;
       get().loadConversations();
       get().loadUnread();
+      get().loadServers(true); // servers joined, left or rearranged on another device
       const key = get().activeScope;
       if (key) get().refreshChat(key);
     },
@@ -766,6 +813,22 @@ export const useChat = create<Store>()((set, get) => {
         case frames.deletedChannel:
           if (p.message_id != null) applyDelete(scopeOfPayload(p, f.type === frames.deletedChannel), [String(p.message_id)]);
           return;
+        case "server_rail_updated":
+        case "folder":
+        case "folder_deleted":
+        case "guild_removed":
+        case "server_updated":
+        case "server_update":
+        case "guild_member_added": {
+          // Servers joined, left, renamed or moved into folders elsewhere (another device).
+          if (f.type === "guild_member_added" && String(p.user_id ?? p.member?.user_id ?? "") !== get().me?.id) return;
+          if (serverReloadTimer) clearTimeout(serverReloadTimer);
+          serverReloadTimer = setTimeout(() => {
+            serverReloadTimer = null;
+            get().loadServers(true);
+          }, 800);
+          return;
+        }
         case frames.readDm:
         case frames.readChannel:
         case frames.readServer: {

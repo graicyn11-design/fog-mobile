@@ -23,6 +23,34 @@ class KeepAliveModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("KeepAlive")
 
+    Events("onCallAction")
+
+    OnCreate {
+      CallRinger.listener = { action, conversationId ->
+        try {
+          sendEvent("onCallAction", mapOf("action" to action, "conversationId" to conversationId))
+        } catch (e: Exception) {
+        }
+      }
+    }
+
+    OnDestroy {
+      CallRinger.listener = null
+    }
+
+    // Incoming call: ring in the app (inApp) or with a call notification.
+    Function("ringCall") { title: String, text: String, conversationId: String, timeoutMs: Double, inApp: Boolean ->
+      val context = appContext.reactContext ?: return@Function false
+      CallRinger.ring(context, title, text, conversationId, timeoutMs.toLong(), inApp)
+      true
+    }
+
+    Function("stopRing") {
+      val context = appContext.reactContext ?: return@Function false
+      CallRinger.stop(context)
+      true
+    }
+
     Function("start") { title: String, text: String ->
       val context = appContext.reactContext ?: return@Function false
       val intent = Intent(context, KeepAliveService::class.java)
