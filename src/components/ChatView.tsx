@@ -19,6 +19,8 @@ import { toast } from "../lib/toast";
 import { isSameDay } from "../lib/util/format";
 import { isPendingId } from "../lib/util/ids";
 import { useKeyboardInset } from "../lib/useKeyboardInset";
+import { useJump } from "../lib/nav";
+import { setPinned } from "../lib/social";
 import { Composer, type ComposerMode } from "./Composer";
 import { EmojiPicker, QUICK, rememberEmoji } from "./EmojiPicker";
 import { MessageRow, type RowFlags } from "./MessageRow";
@@ -95,7 +97,7 @@ export function ChatView({ scope, title, startLabel, atScreenBottom = true }: { 
       const m = messages[i];
       const prev = messages[i - 1];
       const dayBreak = !prev || !isSameDay(prev.createdAt, m.createdAt);
-      const groupStart = dayBreak || !prev || prev.author.id !== m.author.id || m.createdAt - prev.createdAt > GROUP_GAP || !!m.replyTo;
+      const groupStart = dayBreak || !prev || prev.author.id !== m.author.id || m.createdAt - prev.createdAt > GROUP_GAP || !!m.replyTo || !!prev.kind;
       const fromMe = !!me && (m.author.id === me.id || (!!myName && m.author.username === myName));
       const mentionsMe =
         !fromMe &&
@@ -147,6 +149,15 @@ export function ChatView({ scope, title, startLabel, atScreenBottom = true }: { 
     [key, loadOlder]
   );
 
+  // Opened from search, pins or the inbox: scroll to that message once the chat has loaded.
+  const jumpTarget = useJump((s) => s.target);
+  const loadedOnce = !!chat?.loadedOnce;
+  useEffect(() => {
+    if (!jumpTarget || jumpTarget.key !== key || !loadedOnce) return;
+    useJump.setState({ target: null });
+    setTimeout(() => void jumpTo(jumpTarget.id), 300);
+  }, [jumpTarget, key, loadedOnce, jumpTo]);
+
   const isMine = (m: Message) => !!me && (m.author.id === me.id || m.author.username === me.username);
 
   const onLongPress = useCallback(
@@ -196,6 +207,22 @@ export function ChatView({ scope, title, startLabel, atScreenBottom = true }: { 
       if (!isPendingId(m.id)) actions.push({ label: "Reply", icon: "return-up-forward", onPress: () => setMode({ kind: "reply", target: m }) });
       if (isMine(m) && !isPendingId(m.id)) actions.push({ label: "Edit", icon: "create-outline", onPress: () => setMode({ kind: "edit", target: m }) });
       if (m.content) actions.push({ label: "Copy text", icon: "copy-outline", onPress: () => Clipboard.setStringAsync(m.content).then(() => toast("Copied text")) });
+      if (!isPendingId(m.id))
+        actions.push({
+          label: m.pinned ? "Unpin message" : "Pin message",
+          icon: m.pinned ? "pin" : "pin-outline",
+          onPress: () =>
+            setPinned(scope, m.id, !m.pinned)
+              .then(() => {
+                useChat.setState((s) => {
+                  const c = s.chats[key];
+                  if (!c) return {};
+                  return { chats: { ...s.chats, [key]: { ...c, messages: c.messages.map((x) => (x.id === m.id ? { ...x, pinned: !m.pinned } : x)) } } };
+                });
+                toast(m.pinned ? "Unpinned" : "Pinned");
+              })
+              .catch(() => toast(`Couldn't ${m.pinned ? "unpin" : "pin"} it. You may not have permission.`)),
+        });
       if (!isPendingId(m.id)) actions.push({ label: "Copy message ID", icon: "finger-print-outline", onPress: () => Clipboard.setStringAsync(m.id).then(() => toast("Copied ID")) });
       if (isMine(m)) actions.push({ label: "Delete", icon: "trash-outline", danger: true, onPress: () => doDelete(m) });
     }
@@ -250,6 +277,7 @@ export function ChatView({ scope, title, startLabel, atScreenBottom = true }: { 
               flags={item.flags}
               t={t}
               myName={myName}
+              meId={me?.id}
               onLongPress={onLongPress}
               onPressFailed={onPressFailed}
               onToggleReaction={onToggleReaction}

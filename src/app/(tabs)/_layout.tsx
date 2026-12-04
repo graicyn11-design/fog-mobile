@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Icon } from "../../components/ui";
 import { useAuth } from "../../lib/auth";
+import { useInbox } from "../../lib/social";
 import { useChat } from "../../lib/store";
 import { useTheme } from "../../lib/theme/useTheme";
 
@@ -13,6 +14,7 @@ export default function TabsLayout() {
   const mode = useAuth((s) => s.mode);
   const dmUnread = useChat((s) => Object.entries(s.unread).reduce((n, [k, v]) => (k.startsWith("d:") ? n + v : n), 0));
   const pings = useChat((s) => Object.values(s.mentions).reduce((n, v) => n + v, 0));
+  const inboxUnread = useInbox((s) => s.mentions.filter((m) => m.unread).length);
 
   if (!mode) return <Redirect href="/welcome" />;
 
@@ -51,6 +53,15 @@ export default function TabsLayout() {
           tabBarBadge: dmUnread ? (dmUnread > 99 ? "99+" : dmUnread) : undefined,
           tabBarBadgeStyle: { backgroundColor: t.c.danger, color: "#fff" },
           tabBarIcon: ({ color, focused }) => <Icon name={focused ? "chatbubbles" : "chatbubbles-outline"} size={24} color={color as string} />,
+        }}
+      />
+      <Tabs.Screen
+        name="inbox"
+        options={{
+          title: "Inbox",
+          tabBarBadge: inboxUnread ? (inboxUnread > 99 ? "99+" : inboxUnread) : undefined,
+          tabBarBadgeStyle: { backgroundColor: t.c.danger, color: "#fff" },
+          tabBarIcon: ({ color, focused }) => <Icon name={focused ? "notifications" : "notifications-outline"} size={24} color={color as string} />,
         }}
       />
       <Tabs.Screen

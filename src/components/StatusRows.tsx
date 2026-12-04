@@ -5,6 +5,7 @@ import { Animated, Pressable, Text, View } from "react-native";
 import { useAuth } from "../lib/auth";
 import { useFog } from "../lib/fog";
 import type { ScopeKey } from "../lib/flackle/types";
+import { usePeople } from "../lib/members";
 import { useChat } from "../lib/store";
 import { useTheme } from "../lib/theme/useTheme";
 import { Icon } from "./ui";
@@ -37,7 +38,15 @@ export function TypingRow({ scopeKey }: { scopeKey: ScopeKey }) {
   const hidden = useFog((s) => !!s.enabled.hideTyping); // Fog Client: Hide Typing Indicator
   const anonymous = useFog((s) => !!s.enabled.privacy && s.options.privacy?.names !== false);
   const [now, setNow] = useState(Date.now());
-  const names = Object.values(typing ?? {}).filter((u) => u.until > now).map((u) => u.name);
+  const profiles = usePeople((s) => s.profiles);
+  const active = Object.entries(typing ?? {}).filter(([, u]) => u.until > now);
+  // Names from profiles when the typing frame only had an id; custom indicators from either.
+  const people = active.map(([id, u]) => ({
+    name: u.name !== "Someone" ? u.name : profiles[id]?.displayName ?? u.name,
+    text: u.text ?? profiles[id]?.typingText,
+    emojis: u.emojis ?? profiles[id]?.typingEmojis,
+  }));
+  const names = people.map((p) => p.name);
 
   // Indicators expire on their own if a stop frame never comes.
   useEffect(() => {
@@ -48,10 +57,13 @@ export function TypingRow({ scopeKey }: { scopeKey: ScopeKey }) {
 
   if (!names.length || hidden) return null;
   const who = anonymous ? names.map(() => "Someone") : names;
-  const label = who.length === 1 ? `${who[0]} is typing` : who.length === 2 ? `${who[0]} and ${who[1]} are typing` : "Several people are typing";
+  // One person with a Flackle custom typing indicator: show their words and emoji instead.
+  const solo = people.length === 1 && !anonymous ? people[0] : null;
+  const label =
+    solo?.text ? `${who[0]} ${solo.text}` : who.length === 1 ? `${who[0]} is typing` : who.length === 2 ? `${who[0]} and ${who[1]} are typing` : "Several people are typing";
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: t.s(8), paddingHorizontal: t.s(16), paddingVertical: t.s(4), backgroundColor: t.c.bg }}>
-      <Dots color={t.c.textMuted} />
+      {solo?.emojis?.length ? <Text style={{ fontSize: t.f(13) }}>{solo.emojis.slice(0, 3).join("")}</Text> : <Dots color={t.c.textMuted} />}
       <Text style={{ color: t.c.textMuted, fontSize: t.f(12.5) }} numberOfLines={1}>
         {label}
       </Text>

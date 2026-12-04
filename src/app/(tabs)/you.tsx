@@ -1,9 +1,11 @@
 import { useRouter } from "expo-router";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Alert, Platform, Pressable, ScrollView, Switch, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { Avatar, Button, Icon, type IconName } from "../../components/ui";
+import { Sheet } from "../../components/Sheet";
+import { Avatar, Button, Icon, PresenceDot, type IconName } from "../../components/ui";
+import { useMyStatus, type MyStatus } from "../../lib/social";
 import { VoiceBar } from "../../components/Voice";
 import { useAuth } from "../../lib/auth";
 import { PLUGINS, useFog } from "../../lib/fog";
@@ -209,6 +211,11 @@ export default function YouTab() {
   };
 
   const status = mode === "demo" ? "Demo mode" : connection === "open" ? "Connected to Flackle" : connection === "signed-out" ? "Signed out" : "Connecting…";
+  const myStatus = useMyStatus((s) => s.status);
+  const custom = useMyStatus((s) => s.custom);
+  const setMyStatus = useMyStatus((s) => s.set);
+  const [statusOpen, setStatusOpen] = useState(false);
+  const STATUS_LABEL: Record<MyStatus, string> = { online: "Online", idle: "Idle", dnd: "Do Not Disturb", invisible: "Invisible" };
 
   return (
     <View style={{ flex: 1, backgroundColor: t.c.bg, paddingTop: insets.top }}>
@@ -216,18 +223,46 @@ export default function YouTab() {
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingTop: t.s(12), paddingBottom: t.s(40), paddingLeft: insets.left, paddingRight: insets.right }}>
       <View style={{ width: "100%", maxWidth: 640, alignSelf: "center" }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: t.s(14), paddingHorizontal: t.s(20), paddingTop: t.s(8) }}>
-          <Avatar name={me?.displayName ?? "You"} url={me?.avatarUrl} size={64} />
+          <Pressable onPress={() => router.push("/edit-profile")} accessibilityRole="button" accessibilityLabel="Edit profile">
+            <Avatar name={me?.displayName ?? "You"} url={me?.avatarUrl} size={64} />
+            <View style={{ position: "absolute", right: -2, bottom: -2 }}>
+              <PresenceDot presence={myStatus === "invisible" ? "offline" : myStatus} size={t.s(22)} ring={t.c.bg} />
+            </View>
+          </Pressable>
           <View style={{ flex: 1 }}>
             <Text style={{ color: t.c.text, fontSize: t.f(22), fontWeight: "800" }} numberOfLines={1}>
               {me?.displayName ?? "You"}
             </Text>
             {me ? <Text style={{ color: t.c.textMuted, fontSize: t.f(14) }}>@{me.username}</Text> : null}
+            {custom ? <Text style={{ color: t.c.text, fontSize: t.f(13.5), marginTop: t.s(2) }} numberOfLines={1}>{custom}</Text> : null}
             <View style={{ flexDirection: "row", alignItems: "center", gap: t.s(6), marginTop: t.s(4) }}>
               <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: connection === "open" ? t.c.success : t.c.warning }} />
               <Text style={{ color: t.c.textFaint, fontSize: t.f(12.5) }}>{status}</Text>
             </View>
           </View>
         </View>
+
+        <Section title="Your profile">
+          <Row
+            icon="radio-button-on-outline"
+            label="Status"
+            note={STATUS_LABEL[myStatus]}
+            onPress={() => setStatusOpen(true)}
+            right={<PresenceDot presence={myStatus === "invisible" ? "offline" : myStatus} size={t.s(18)} ring={t.c.surface} />}
+          />
+          <Row icon="create-outline" label="Edit profile" note="Picture, display name, custom status and about me" onPress={() => router.push("/edit-profile")} />
+          <Row icon="people-outline" label="Friends" onPress={() => router.push("/friends")} />
+        </Section>
+        <Sheet
+          visible={statusOpen}
+          onClose={() => setStatusOpen(false)}
+          header={<Text style={{ color: t.c.text, fontSize: t.f(16), fontWeight: "800" }}>Set your status</Text>}
+          actions={(["online", "idle", "dnd", "invisible"] as MyStatus[]).map((s) => ({
+            label: STATUS_LABEL[s] + (s === myStatus ? "  ✓" : ""),
+            icon: s === "online" ? "ellipse" : s === "idle" ? "moon" : s === "dnd" ? "remove-circle" : "ellipse-outline",
+            onPress: () => setMyStatus(s),
+          }))}
+        />
 
         <Section title="Appearance">
           <ThemePicker k="theme" />

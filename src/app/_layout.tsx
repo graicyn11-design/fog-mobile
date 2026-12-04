@@ -82,6 +82,10 @@ export default function RootLayout() {
         <Stack.Screen name="channel/[serverId]/[channelId]" options={{ title: "" }} />
         <Stack.Screen name="dm/[id]" options={{ title: "" }} />
         <Stack.Screen name="members/[serverId]/[channelId]" options={{ title: "Members" }} />
+        <Stack.Screen name="pins" options={{ title: "Pinned messages" }} />
+        <Stack.Screen name="search" options={{ title: "Search" }} />
+        <Stack.Screen name="friends" options={{ title: "Friends" }} />
+        <Stack.Screen name="edit-profile" options={{ title: "Edit profile", presentation: "modal" }} />
         <Stack.Screen name="diagnostics" options={{ title: "Diagnostics" }} />
         <Stack.Screen name="teach" options={{ title: "Set up features", presentation: "modal" }} />
         <Stack.Screen name="voice/[serverId]/[channelId]" options={{ title: "Voice" }} />

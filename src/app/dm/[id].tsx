@@ -3,6 +3,7 @@ import { Pressable, Text, View } from "react-native";
 
 import { ChatView } from "../../components/ChatView";
 import { Avatar, Icon } from "../../components/ui";
+import { openPins, openSearch } from "../../lib/nav";
 import { useChat } from "../../lib/store";
 import { useTheme } from "../../lib/theme/useTheme";
 import { useVoice } from "../../lib/voice";
@@ -25,7 +26,7 @@ export default function DmScreen() {
       <Stack.Screen
         options={{
           headerTitle: () => (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: t.s(10), maxWidth: t.width - t.s(140) }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: t.s(10), maxWidth: t.width - t.s(200) }}>
               <Avatar name={name} url={conv?.avatarUrl} size={30} />
               <View style={{ flexShrink: 1 }}>
                 <Text style={{ color: t.c.text, fontSize: t.f(17), fontWeight: "700" }} numberOfLines={1}>
@@ -38,9 +39,17 @@ export default function DmScreen() {
             </View>
           ),
           headerRight: () => (
-            <Pressable onPress={startCall} hitSlop={10} accessibilityLabel={inThisCall ? "Open call" : `Call ${name}`} style={{ paddingHorizontal: t.s(6) }}>
-              <Icon name={inThisCall ? "call" : "call-outline"} size={22} color={inThisCall ? t.c.success : t.c.text} />
-            </Pressable>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: t.s(14) }}>
+              <Pressable onPress={() => openSearch(`d:${id}`, name)} hitSlop={8} accessibilityLabel="Search this conversation">
+                <Icon name="search" size={21} color={t.c.textMuted} />
+              </Pressable>
+              <Pressable onPress={() => openPins(`d:${id}`, name)} hitSlop={8} accessibilityLabel="Pinned messages">
+                <Icon name="pin-outline" size={21} color={t.c.textMuted} />
+              </Pressable>
+              <Pressable onPress={startCall} hitSlop={10} accessibilityLabel={inThisCall ? "Open call" : `Call ${name}`} style={{ paddingRight: t.s(4) }}>
+                <Icon name={inThisCall ? "call" : "call-outline"} size={22} color={inThisCall ? t.c.success : t.c.text} />
+              </Pressable>
+            </View>
           ),
         }}
       />

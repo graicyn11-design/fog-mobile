@@ -120,6 +120,14 @@ function onIncoming(msg: Message, key: ScopeKey) {
   const isDm = key.startsWith("d:");
   const { title, mentionsMe: pinged, muted } = describe(msg, key);
   if (muted) return; // muted on Flackle
+  // A server muted, or set to "nothing" / "only @mentions", on Flackle.
+  const ps = parseScope(key);
+  if (ps?.kind === "channel") {
+    const pref = useChat.getState().serverPrefs[ps.serverId];
+    if (pref?.mutedUntil && pref.mutedUntil > Date.now()) return;
+    if (pref?.level === "nothing") return;
+    if (pref?.level === "mentions" && !pinged) return;
+  }
   if (!isDm && (s.notifyServers === "none" || (s.notifyServers === "mentions" && !pinged))) return;
   const body = s.notifyPreview ? bodyOf(msg) : "New message";
   if (AppState.currentState === "active") {

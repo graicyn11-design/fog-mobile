@@ -11,6 +11,7 @@ import { create } from "zustand";
 import type { Id, User } from "../lib/flackle/types";
 import { pluginOn } from "../lib/fog";
 import { fetchProfileCard, PRESENCE_LABEL, roleColorOf, rolesOf, usePeople } from "../lib/members";
+import { useFriends } from "../lib/social";
 import { useChat } from "../lib/store";
 import { useTheme } from "../lib/theme/useTheme";
 import { toast } from "../lib/toast";
@@ -39,6 +40,20 @@ const dateOf = (t?: number) => {
   return `${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
 };
 
+function SmallAction({ icon, label, onPress, danger }: { icon: React.ComponentProps<typeof Icon>["name"]; label: string; onPress: () => void; danger?: boolean }) {
+  const t = useTheme();
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: t.s(6), paddingHorizontal: t.s(12), height: t.s(34), borderRadius: t.s(10), backgroundColor: t.c.surfaceAlt, opacity: pressed ? 0.75 : 1 })}
+    >
+      <Icon name={icon} size={16} color={danger ? t.c.danger : t.c.text} />
+      <Text style={{ color: danger ? t.c.danger : t.c.text, fontSize: t.f(13.5), fontWeight: "600" }}>{label}</Text>
+    </Pressable>
+  );
+}
+
 /** Mounted once at the root. */
 export function ProfileSheet() {
   const t = useTheme();
@@ -53,6 +68,7 @@ export function ProfileSheet() {
   const me = useChat((s) => s.me);
   const conversations = useChat((s) => s.conversations);
   const [busy, setBusy] = useState<"" | "message" | "call">("");
+  const friends = useFriends();
 
   useEffect(() => {
     if (!target) return;
@@ -160,6 +176,23 @@ export function ProfileSheet() {
                 >
                   {busy === "call" ? <ActivityIndicator color={t.c.text} /> : <Icon name="call" size={18} color={t.c.text} />}
                 </Pressable>
+              </View>
+            ) : null}
+
+            {!isMe ? (
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: t.s(8) }}>
+                {friends.blocked.some((u) => u.id === uid) ? (
+                  <SmallAction icon="lock-open-outline" label="Unblock" onPress={() => friends.unblock(uid)} />
+                ) : friends.friends.some((u) => u.id === uid) ? (
+                  <SmallAction icon="person-remove-outline" label="Remove friend" onPress={() => friends.remove(uid)} />
+                ) : friends.incoming.some((r) => r.user.id === uid) ? (
+                  <SmallAction icon="checkmark" label="Accept request" onPress={() => friends.accept(friends.incoming.find((r) => r.user.id === uid)!)} />
+                ) : friends.outgoing.some((r) => r.user.id === uid) ? (
+                  <SmallAction icon="time-outline" label="Request sent" onPress={() => {}} />
+                ) : user.username !== "unknown" ? (
+                  <SmallAction icon="person-add-outline" label="Add friend" onPress={() => friends.add(user.username).then(toast)} />
+                ) : null}
+                {!friends.blocked.some((u) => u.id === uid) ? <SmallAction icon="ban-outline" label="Block" danger onPress={() => friends.block(uid).then(() => toast(`Blocked ${user.displayName}`))} /> : null}
               </View>
             ) : null}
 

@@ -107,6 +107,9 @@ export interface ChatState {
 export interface TypingUser {
   name: string;
   until: number;
+  /** Their Flackle custom typing indicator, if they set one. */
+  text?: string;
+  emojis?: string[];
 }
 
 interface Store {
@@ -116,6 +119,8 @@ interface Store {
   servers: Server[];
   /** The server list in Flackle's order, with folders. */
   rail: RailItem[];
+  /** Per-server notification level ("all", "mentions", "nothing") and mute, as set on Flackle. */
+  serverPrefs: Record<Id, { level?: string; mutedUntil?: number }>;
   serversStatus: Status;
   serversError?: string;
   channels: Record<Id, Channel[]>;
@@ -312,7 +317,7 @@ export const useChat = create<Store>()((set, get) => {
     set((s) => {
       const cur = { ...(s.typing[key] ?? {}) };
       if (/stop/.test(type) || p?.is_typing === false) delete cur[uid];
-      else cur[uid] = { name, until: Date.now() + 8000 };
+      else cur[uid] = { name, until: Date.now() + 8000, text: user?.typingText, emojis: user?.typingEmojis };
       return { typing: { ...s.typing, [key]: cur } };
     });
   };
@@ -402,6 +407,7 @@ export const useChat = create<Store>()((set, get) => {
     connection: "idle",
     servers: [],
     rail: [],
+    serverPrefs: {},
     serversStatus: "idle",
     channels: {},
     channelsStatus: {},
@@ -475,7 +481,9 @@ export const useChat = create<Store>()((set, get) => {
         if (get().backend !== b) return;
         lastLayout = layout;
         const rail = buildRail(servers, layout);
-        set({ servers, rail, serversStatus: "ready" });
+        const serverPrefs: Record<Id, { level?: string; mutedUntil?: number }> = {};
+        for (const [id, p] of Object.entries(layout?.placement ?? {})) serverPrefs[id] = { level: p.notificationLevel, mutedUntil: p.mutedUntil };
+        set({ servers, rail, serversStatus: "ready", ...(layout ? { serverPrefs } : {}) });
         const sel = get().selectedServerId;
         if (servers.length && (!sel || !servers.some((s) => s.id === sel))) {
           const first = rail[0];

@@ -3,6 +3,7 @@ import { Pressable, Text, View } from "react-native";
 
 import { ChatView } from "../../../components/ChatView";
 import { Icon } from "../../../components/ui";
+import { openPins, openSearch } from "../../../lib/nav";
 import { useChat } from "../../../lib/store";
 import { useTheme } from "../../../lib/theme/useTheme";
 
@@ -18,7 +19,7 @@ export default function ChannelScreen() {
       <Stack.Screen
         options={{
           headerTitle: () => (
-            <View style={{ maxWidth: t.width - t.s(140) }}>
+            <View style={{ maxWidth: t.width - t.s(200) }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: t.s(4) }}>
                 <Icon name="chatbox-outline" size={16} color={t.c.textMuted} />
                 <Text style={{ color: t.c.text, fontSize: t.f(17), fontWeight: "700" }} numberOfLines={1}>
@@ -33,15 +34,23 @@ export default function ChannelScreen() {
             </View>
           ),
           headerRight: () => (
-            <Pressable
-              onPress={() => router.push({ pathname: "/members/[serverId]/[channelId]", params: { serverId, channelId } })}
-              hitSlop={10}
-              accessibilityRole="button"
-              accessibilityLabel="Members"
-              style={{ paddingHorizontal: t.s(4) }}
-            >
-              <Icon name="people" size={22} color={t.c.textMuted} />
-            </Pressable>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: t.s(14) }}>
+              <Pressable onPress={() => openSearch(`c:${serverId}:${channelId}`, `#${name}`)} hitSlop={8} accessibilityRole="button" accessibilityLabel="Search this channel">
+                <Icon name="search" size={21} color={t.c.textMuted} />
+              </Pressable>
+              <Pressable onPress={() => openPins(`c:${serverId}:${channelId}`, `#${name}`)} hitSlop={8} accessibilityRole="button" accessibilityLabel="Pinned messages">
+                <Icon name="pin-outline" size={21} color={t.c.textMuted} />
+              </Pressable>
+              <Pressable
+                onPress={() => router.push({ pathname: "/members/[serverId]/[channelId]", params: { serverId, channelId } })}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Members"
+                style={{ paddingRight: t.s(4) }}
+              >
+                <Icon name="people" size={22} color={t.c.textMuted} />
+              </Pressable>
+            </View>
           ),
         }}
       />

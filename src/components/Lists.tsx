@@ -2,7 +2,7 @@
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useMemo, useState } from "react";
-import { FlatList, Pressable, RefreshControl, ScrollView, SectionList, Text, TextInput, View } from "react-native";
+import { Alert, FlatList, Platform, Pressable, RefreshControl, ScrollView, SectionList, Text, TextInput, View } from "react-native";
 
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
@@ -15,7 +15,12 @@ import { useTheme } from "../lib/theme/useTheme";
 import { shortStamp } from "../lib/util/format";
 import { useVoice } from "../lib/voice";
 import { usePeople } from "../lib/members";
-import { Avatar, Badge, Button, EmptyState, Icon, Loading, PresenceAvatar } from "./ui";
+import { createInvite, leaveGroup, markServerRead, setDmMuted, setServerLevel, setServerMuted } from "../lib/social";
+import * as Clipboard from "expo-clipboard";
+import { Share } from "react-native";
+import { Sheet, type SheetAction } from "./Sheet";
+import { toast } from "../lib/toast";
+import { Avatar, Badge, Button, EmptyState, Icon, Loading, PresenceAvatar, type IconName } from "./ui";
 
 /** Which server folders are open (kept between launches, like Discord). */
 const useOpenFolders = create<{ open: Record<string, boolean>; toggle(id: string): void }>()(
@@ -32,18 +37,20 @@ function tint(color: string | undefined, fallback: string, alpha: number) {
   return c + Math.round(alpha * 255).toString(16).padStart(2, "0");
 }
 
-function RailServer({ server, active, unreadCount, pings, onPress }: { server: Server; active: boolean; unreadCount: number; pings: number; onPress: () => void }) {
+function RailServer({ server, active, unreadCount, pings, onPress, onLongPress, muted }: { server: Server; active: boolean; unreadCount: number; pings: number; onPress: () => void; onLongPress?: () => void; muted?: boolean }) {
   const t = useTheme();
   const size = 48;
   return (
     <Pressable
       onPress={onPress}
+      onLongPress={onLongPress}
+      delayLongPress={350}
       accessibilityRole="button"
       accessibilityLabel={`${server.name}${pings ? `, ${pings} ${pings === 1 ? "mention" : "mentions"}` : unreadCount ? ", unread messages" : ""}`}
       accessibilityState={{ selected: active }}
     >
-      <View style={{ flexDirection: "row", alignItems: "center" }}>
-        <View style={{ position: "absolute", left: -t.s(12), width: 4, borderRadius: 2, height: active ? t.s(36) : unreadCount ? t.s(8) : 0, backgroundColor: t.c.text }} />
+      <View style={{ flexDirection: "row", alignItems: "center", opacity: muted && !active ? 0.45 : 1 }}>
+        <View style={{ position: "absolute", left: -t.s(12), width: 4, borderRadius: 2, height: active ? t.s(36) : unreadCount && !muted ? t.s(8) : 0, backgroundColor: t.c.text }} />
         <View style={{ borderRadius: t.s(16), borderWidth: 2, borderColor: active ? t.c.accent : "transparent", padding: 2 }}>
           <Avatar name={server.name} url={server.iconUrl} size={size - 6} square />
         </View>
@@ -67,6 +74,7 @@ export function ServerRail() {
   const unread = useChat((s) => s.unread);
   const mentions = useChat((s) => s.mentions);
   const open = useOpenFolders((s) => s.open);
+  const allPrefs = useChat((s) => s.serverPrefs);
   const toggle = useOpenFolders((s) => s.toggle);
   const byId = useMemo(() => new Map(servers.map((s) => [s.id, s])), [servers]);
   const items = rail.length ? rail : servers.map((s) => ({ kind: "server" as const, id: s.id }));
@@ -76,10 +84,62 @@ export function ServerRail() {
     const s = byId.get(id);
     if (!s) return null;
     // Like Discord: a small pill for unread, a red number only for pings.
-    return <RailServer key={id} server={s} active={id === selected} unreadCount={serverUnread(unread, id)} pings={serverUnread(mentions, id)} onPress={() => select(id)} />;
+    return <RailServer key={id} server={s} active={id === selected} unreadCount={serverUnread(unread, id)} pings={serverUnread(mentions, id)} onPress={() => select(id)} onLongPress={() => setMenuFor(s)} muted={(allPrefs[id]?.mutedUntil ?? 0) > Date.now()} />;
   };
+  const [menuFor, setMenuFor] = useState<Server | null>(null);
+  const [menuPage, setMenuPage] = useState<"main" | "mute" | "notify">("main");
+  const prefs = useChat((s) => (menuFor ? s.serverPrefs[menuFor.id] : undefined));
+  const mutedNow = !!prefs?.mutedUntil && prefs.mutedUntil > Date.now();
+  const closeMenu = () => {
+    setMenuFor(null);
+    setMenuPage("main");
+  };
+  const menuActions: SheetAction[] = !menuFor
+    ? []
+    : menuPage === "mute"
+      ? ([
+          ["For 15 minutes", 15],
+          ["For 1 hour", 60],
+          ["For 8 hours", 480],
+          ["For 1 day", 1440],
+          ["For 1 week", 10080],
+          ["Until I turn it back on", Infinity],
+        ] as [string, number][]).map(([label, min]) => ({ label, icon: "notifications-off-outline" as IconName, onPress: () => setServerMuted(menuFor.id, min).then(() => toast(`Muted ${menuFor.name}`)) }))
+      : menuPage === "notify"
+        ? ([
+            ["All messages", "all"],
+            ["Only @mentions", "mentions"],
+            ["Nothing", "nothing"],
+          ] as [string, "all" | "mentions" | "nothing"][]).map(([label, level]) => ({
+            label: label + ((prefs?.level ?? "mentions") === level ? "  ✓" : ""),
+            icon: (level === "all" ? "notifications" : level === "mentions" ? "at" : "notifications-off") as IconName,
+            onPress: () => setServerLevel(menuFor.id, level),
+          }))
+        : [
+            { label: "Mark as read", icon: "checkmark-done-outline", onPress: () => markServerRead(menuFor.id) },
+            mutedNow
+              ? { label: "Unmute server", icon: "notifications-outline", onPress: () => setServerMuted(menuFor.id, null).then(() => toast(`Unmuted ${menuFor.name}`)) }
+              : { label: "Mute server…", icon: "notifications-off-outline", onPress: () => setTimeout(() => { setMenuFor(menuFor); setMenuPage("mute"); }, 250) },
+            { label: "Notification settings…", icon: "options-outline", onPress: () => setTimeout(() => { setMenuFor(menuFor); setMenuPage("notify"); }, 250) },
+            {
+              label: "Invite people",
+              icon: "person-add-outline",
+              onPress: () =>
+                createInvite(menuFor.id, useChat.getState().channels[menuFor.id]?.find((c) => c.kind === "text")?.id)
+                  .then((link) => Share.share({ message: link }).catch(() => Clipboard.setStringAsync(link).then(() => toast("Invite link copied"))))
+                  .catch(() => toast("Couldn't make an invite. You may not have permission.")),
+            },
+            { label: "Copy server ID", icon: "finger-print-outline", onPress: () => Clipboard.setStringAsync(menuFor.id).then(() => toast("Copied server ID")) },
+          ];
 
   return (
+    <>
+    <Sheet
+      visible={!!menuFor}
+      onClose={closeMenu}
+      header={menuFor ? <Text style={{ color: t.c.text, fontSize: t.f(16), fontWeight: "800" }}>{menuPage === "mute" ? `Mute ${menuFor.name}` : menuPage === "notify" ? "Notification settings" : menuFor.name}</Text> : undefined}
+      actions={menuActions}
+    />
     <ScrollView
       style={{ width: t.s(72), backgroundColor: t.c.rail, flexGrow: 0 }}
       contentContainerStyle={{ alignItems: "center", paddingVertical: t.s(12), gap: t.s(10) }}
@@ -145,6 +205,7 @@ export function ServerRail() {
         );
       })}
     </ScrollView>
+    </>
   );
 }
 
@@ -316,6 +377,26 @@ export function ConversationList({ onOpen, activeId }: { onOpen: (c: Conversatio
         return (
           <Pressable
             onPress={() => onOpen(item)}
+            onLongPress={() => {
+              const toggle = () => setDmMuted(item.id, !item.muted).then(() => toast(item.muted ? `Unmuted ${item.name}` : `Muted ${item.name}`));
+              if (Platform.OS === "web") return void toggle();
+              Alert.alert(item.name, undefined, [
+                { text: item.muted ? "Unmute" : "Mute notifications", onPress: () => void toggle() },
+                ...(item.members.length > 2
+                  ? [{
+                      text: "Leave group",
+                      style: "destructive" as const,
+                      onPress: () =>
+                        Alert.alert(`Leave ${item.name}?`, "You won't get its messages unless someone adds you back.", [
+                          { text: "Cancel", style: "cancel" },
+                          { text: "Leave", style: "destructive", onPress: () => void leaveGroup(item.id).catch(() => toast("Couldn't leave the group.")) },
+                        ]),
+                    }]
+                  : []),
+                { text: "Cancel", style: "cancel" },
+              ]);
+            }}
+            delayLongPress={350}
             style={({ pressed }) => ({
               flexDirection: "row", alignItems: "center", gap: t.s(12), paddingHorizontal: t.s(16), paddingVertical: t.s(10),
               backgroundColor: active || pressed ? t.c.surfaceAlt : "transparent",
@@ -335,6 +416,7 @@ export function ConversationList({ onOpen, activeId }: { onOpen: (c: Conversatio
                 <Text style={{ flex: 1, color: t.c.text, fontSize: t.f(16), fontWeight: n ? "800" : "600" }} numberOfLines={1}>
                   {item.name}
                 </Text>
+                {item.muted ? <Icon name="notifications-off-outline" size={14} color={t.c.textFaint} /> : null}
                 <Text style={{ color: n ? t.c.text : t.c.textFaint, fontSize: t.f(12) }}>{shortStamp(item.lastActivity, clock24)}</Text>
               </View>
               <View style={{ flexDirection: "row", alignItems: "center", gap: t.s(8), marginTop: t.s(2) }}>

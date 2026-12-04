@@ -230,13 +230,52 @@ function ReplyHeader({ m, t, gutter, onJump, hideNames, hideFaces }: { m: Messag
   );
 }
 
+/** Flackle system messages, Discord-style: a small icon and one line ("Name joined the server."). */
+function SystemRow({ m, t, onPressAuthor, onJumpTo, onLongPress, meId }: { m: Message; t: Theme; onPressAuthor?: (m: Message) => void; onJumpTo?: (id: string) => void; onLongPress: (m: Message) => void; meId?: string }) {
+  const clock24 = useSettings((s) => s.clock24);
+  const name = m.author.displayName;
+  const missed = m.kind === "call" && !!meId && m.author.id !== meId && !!m.call && !m.call.joined.includes(meId);
+  const icon = m.kind === "join" ? "arrow-forward" : m.kind === "pin" ? "pin" : m.kind === "call" ? (missed ? "call" : "call") : "information-circle-outline";
+  const color = m.kind === "join" ? t.c.success : m.kind === "call" ? (missed ? t.c.danger : t.c.success) : t.c.textMuted;
+  // Flackle's text says what happened; join and pin leave the name out, so it goes in front.
+  const startsWithName = m.content.toLowerCase().startsWith(m.author.username.toLowerCase()) || m.content.toLowerCase().startsWith(name.toLowerCase());
+  const text = m.kind === "call" ? (missed ? `You missed a call from ${name}` : `${name} started a call`) : null;
+  return (
+    <Pressable onLongPress={() => onLongPress(m)} delayLongPress={320} style={{ flexDirection: "row", alignItems: "flex-start", gap: t.s(10), paddingHorizontal: t.s(14), paddingVertical: t.s(6) }}>
+      <View style={{ width: t.s(38), alignItems: "center", paddingTop: 2 }}>
+        <Icon name={icon as any} size={18} color={color} />
+      </View>
+      <Text style={{ flex: 1, color: t.c.textMuted, fontSize: t.f(14), lineHeight: t.f(20) }}>
+        {text ? (
+          <>
+            <Text style={{ color: t.c.text, fontWeight: "700" }} onPress={onPressAuthor ? () => onPressAuthor(m) : undefined}>{text}</Text>
+            {m.content ? ` · ${m.content.replace(/^call\s*/i, "")}` : ""}
+          </>
+        ) : (
+          <>
+            {!startsWithName ? (
+              <Text style={{ color: t.c.text, fontWeight: "700" }} onPress={onPressAuthor ? () => onPressAuthor(m) : undefined}>{name} </Text>
+            ) : null}
+            {m.content || (m.kind === "join" ? "joined." : "")}
+            {m.kind === "pin" && m.replyTo ? (
+              <Text style={{ color: t.c.accent, fontWeight: "600" }} onPress={() => onJumpTo?.(m.replyTo!.messageId)}> See message</Text>
+            ) : null}
+          </>
+        )}
+        <Text style={{ color: t.c.textFaint, fontSize: t.f(11.5) }}>  {dayLabel(m.createdAt) === "Today" ? "" : dayLabel(m.createdAt) + " "}{timeOf(m.createdAt, clock24)}</Text>
+      </Text>
+    </Pressable>
+  );
+}
+
 export const MessageRow = memo(function MessageRow({
-  m, flags, t, myName, onLongPress, onPressFailed, onToggleReaction, onAddReaction, onJumpTo, onDoubleTap, onPressAuthor,
+  m, flags, t, myName, meId, onLongPress, onPressFailed, onToggleReaction, onAddReaction, onJumpTo, onDoubleTap, onPressAuthor,
 }: {
   m: Message;
   flags: RowFlags;
   t: Theme;
   myName?: string;
+  meId?: string;
   onLongPress: (m: Message) => void;
   onPressFailed: (m: Message) => void;
   onToggleReaction: (m: Message, emoji: string) => void;
@@ -276,6 +315,21 @@ export const MessageRow = memo(function MessageRow({
   const mediaWidth = Math.min(t.width - gutter - padX * 2, t.wide ? 420 : 320);
   const media = mediaInText(m.content);
   const head = flags.groupStart || !!m.replyTo || flags.dayBreak;
+
+  if (m.kind) {
+    return (
+      <View>
+        {flags.dayBreak ? (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: t.s(10), paddingHorizontal: padX, marginTop: t.s(14), marginBottom: t.s(4) }}>
+            <View style={{ flex: 1, height: 1, backgroundColor: t.c.border }} />
+            <Text style={{ color: t.c.textFaint, fontSize: t.f(12), fontWeight: "600" }}>{dayLabel(m.createdAt)}</Text>
+            <View style={{ flex: 1, height: 1, backgroundColor: t.c.border }} />
+          </View>
+        ) : null}
+        <SystemRow m={m} t={t} onPressAuthor={onPressAuthor} onJumpTo={onJumpTo} onLongPress={onLongPress} meId={meId} />
+      </View>
+    );
+  }
 
   return (
     <View>

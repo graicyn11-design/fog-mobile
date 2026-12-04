@@ -158,7 +158,12 @@ export class LiveBackend implements Backend {
     const placement: ServerLayout["placement"] = {};
     for (const s of listFrom(json, "server_settings")) {
       if (s?.server_id == null) continue;
-      placement[String(s.server_id)] = { folderId: s.folder_id ? String(s.folder_id) : undefined, position: Number(s.position ?? 0) || 0 };
+      placement[String(s.server_id)] = {
+        folderId: s.folder_id ? String(s.folder_id) : undefined,
+        position: Number(s.position ?? 0) || 0,
+        notificationLevel: typeof s.notification_level === "string" ? s.notification_level : undefined,
+        mutedUntil: s.muted_until ? Date.parse(s.muted_until) || undefined : undefined,
+      };
     }
     return { folders, placement };
   }

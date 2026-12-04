@@ -48,6 +48,12 @@ export function toUser(u: J | undefined | null): User {
     bannerUrl: first(str(u.banner_url), str(u.bannerUrl)),
     status: first(str(u.custom_status?.text), typeof u.custom_status === "string" ? u.custom_status : undefined),
     createdAt: toTime(u.created_at),
+    ...(u.typing_indicator_enabled
+      ? {
+          typingText: str(u.typing_indicator_text),
+          typingEmojis: Array.isArray(u.typing_indicator_emojis) ? u.typing_indicator_emojis.filter((e: unknown) => typeof e === "string" && e) : undefined,
+        }
+      : {}),
   };
 }
 
@@ -277,6 +283,23 @@ export function toMessage(m: J, scope: ScopeKey): Message {
     reactions: toReactions(m.reactions ?? m.reaction_counts),
     replyTo: replyId ? toReplyRef(replyId, reply && typeof reply === "object" ? reply : null) : undefined,
     editHistory: toEditHistory(m.edit_history ?? m.editHistory),
+    pinned: m.pinned === true || undefined,
+    ...systemKind(m),
+  };
+}
+
+const KINDS: Record<string, Message["kind"]> = { member_join: "join", pin: "pin", call: "call", system: "system" };
+function systemKind(m: J): Pick<Message, "kind" | "call"> {
+  const kind = typeof m.type === "string" ? KINDS[m.type] : undefined;
+  if (!kind) return {};
+  if (kind !== "call" || !m.call) return { kind };
+  return {
+    kind,
+    call: {
+      joined: Array.isArray(m.call.joined_user_ids) ? m.call.joined_user_ids.map(String) : [],
+      durationMs: Number(m.call.duration_ms) || undefined,
+      ended: !!m.call.ended,
+    },
   };
 }
 

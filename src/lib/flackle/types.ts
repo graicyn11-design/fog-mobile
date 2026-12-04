@@ -13,6 +13,9 @@ export interface User {
   status?: string;
   /** When the account was made. */
   createdAt?: number;
+  /** Flackle's custom typing indicator: the words shown instead of "is typing", and its emoji. */
+  typingText?: string;
+  typingEmojis?: string[];
 }
 
 /** online, idle, dnd (do not disturb) or offline. */
@@ -68,7 +71,7 @@ export type RailItem = { kind: "server"; id: Id } | { kind: "folder"; folder: Se
 /** How servers are arranged on Flackle: folders, and each server's folder and position. */
 export interface ServerLayout {
   folders: { id: Id; name: string; color?: string; emoji?: string; railPosition: number }[];
-  placement: Record<Id, { folderId?: Id; position: number }>;
+  placement: Record<Id, { folderId?: Id; position: number; notificationLevel?: string; mutedUntil?: number }>;
 }
 
 export type ChannelKind = "text" | "voice" | "category" | "other";
@@ -173,6 +176,12 @@ export interface Message {
   media?: MediaRef[];
   /** Message Logger (Fog Client): deleted on Flackle but kept on screen. */
   deleted?: boolean;
+  /** Pinned in its channel or DM. */
+  pinned?: boolean;
+  /** Flackle system messages: someone joined, pinned a message, a call, or a group change. */
+  kind?: "join" | "pin" | "call" | "system";
+  /** For calls: whether you (or anyone) joined, and how long it lasted. */
+  call?: { joined: Id[]; durationMs?: number; ended: boolean };
   /** Earlier versions of an edited message, oldest first. */
   editHistory?: { content: string; at?: number }[];
   pending?: boolean;
