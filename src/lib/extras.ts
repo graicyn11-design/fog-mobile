@@ -85,7 +85,7 @@ export async function leaveServer(serverId: Id) {
   if (r) void useChat.getState().loadServers(true);
 }
 
-export async function createChannel(serverId: Id, name: string, kind: "text" | "voice", categoryId?: Id) {
+export async function createChannel(serverId: Id, name: string, kind: "text" | "voice" | "stats", categoryId?: Id) {
   const r = rest();
   if (r) await r.request(`/api/servers/${serverId}/channels`, { method: "POST", ...json({ name, type: kind, category_id: categoryId ?? null }) });
   await useChat.getState().loadChannels(serverId, true);
@@ -120,6 +120,13 @@ export const PERM = {
   ADMIN: 8192n,
   TIMEOUT: 1n << 27n,
   PIN: 1n << 31n,
+  MUTE_MEMBERS: 131072n,
+  MOVE_MEMBERS: 262144n,
+  DEAFEN_MEMBERS: 1n << 20n,
+  VIDEO: 1n << 21n,
+  VIEW_STATS: 1n << 24n,
+  VIEW_AUDIT_LOG: 1n << 29n,
+  MANAGE_EMOJI: 1n << 33n,
 } as const;
 
 export const usePerms = create<{ bySrv: Record<Id, bigint>; owner: Record<Id, boolean> }>()(() => ({ bySrv: {}, owner: {} }));
@@ -173,7 +180,18 @@ export async function timeoutMember(serverId: Id, userId: Id, seconds: number | 
 }
 
 export async function setMemberRoles(serverId: Id, userId: Id, roleIds: Id[]) {
-  await rest()?.request(`/api/servers/${serverId}/members/${userId}/roles`, { method: "PATCH", ...json({ role_ids: roleIds }) });
+  const r = rest();
+  if (r) {
+    // Flackle's web app sends what changed ({add, remove}); the whole list is the fallback.
+    const before = usePeople.getState().byServer[serverId]?.members[userId]?.roleIds ?? [];
+    const add = roleIds.filter((x) => !before.includes(x));
+    const remove = before.filter((x) => !roleIds.includes(x));
+    try {
+      await r.request(`/api/servers/${serverId}/members/${userId}/roles`, { method: "PATCH", ...json({ add, remove }) });
+    } catch {
+      await r.request(`/api/servers/${serverId}/members/${userId}/roles`, { method: "PATCH", ...json({ role_ids: roleIds }) });
+    }
+  }
   usePeople.setState((s) => {
     const sp = s.byServer[serverId];
     const m = sp?.members[userId];
@@ -361,18 +379,35 @@ export async function loadBento(userId: Id): Promise<BentoCard[]> {
   const raw: any[] = [layout.mobile, layout.cards, layout.desktop].find((x) => Array.isArray(x) && x.length) ?? [];
   return raw.map((c: any) => {
     const d = c?.data ?? c?.content ?? c ?? {};
+    // About me cards hold blocks: text, headings, links, pictures and social accounts.
+    const blocks: any[] = Array.isArray(d?.blocks) ? [...d.blocks].sort((a, b) => Number(a?.order ?? 0) - Number(b?.order ?? 0)) : [];
+    const blockText = blocks.filter((b) => b?.type === "markdown" || b?.type === "header").map((b) => (b.type === "header" ? `**${b.content ?? ""}**` : String(b.content ?? ""))).join("\n\n");
+    const blockLinks = blocks
+      .filter((b) => (b?.type === "link" && b.url) || (b?.type === "social" && b.username))
+      .map((b) => (b.type === "social" ? { label: `${b.platform ?? "social"}: @${b.username}`, url: socialUrl(String(b.platform ?? ""), String(b.username)) } : { label: String(b.content || b.url), url: String(b.url) }));
+    const blockImage = blocks.find((b) => b?.type === "image" && b.url)?.url;
     return {
       type: String(c?.type ?? c?.kind ?? d?.type ?? "text"),
       title: str(c?.title) ?? str(d?.title) ?? str(d?.heading),
-      text: str(d?.markdown) ?? str(d?.text) ?? str(d?.description) ?? str(typeof c?.content === "string" ? c.content : undefined),
+      text: str(blockText) ?? str(d?.content) ?? str(d?.markdown) ?? str(d?.text) ?? str(d?.description) ?? str(typeof c?.content === "string" ? c.content : undefined),
       url: str(d?.url) ?? str(d?.link) ?? str(d?.spotify_url),
-      imageUrl: str(d?.image_url) ?? str(d?.image) ?? str(d?.src),
+      imageUrl: str(blockImage) ?? (c?.type === "image" ? str(d?.url) : undefined) ?? str(d?.image_url) ?? str(d?.image) ?? str(d?.src),
       timezone: str(d?.timezone) ?? str(d?.tz),
       location: str(d?.location) ?? str(d?.city) ?? str(d?.name),
       games: Array.isArray(d?.games) ? d.games.map((g: any) => String(g?.name ?? g?.title ?? g)).filter(Boolean) : undefined,
-      links: Array.isArray(d?.links) ? d.links.map((l: any) => ({ label: String(l?.label ?? l?.title ?? l?.url ?? ""), url: String(l?.url ?? "") })).filter((l: any) => l.url) : undefined,
+      links: blockLinks.length ? blockLinks : Array.isArray(d?.links) ? d.links.map((l: any) => ({ label: String(l?.label ?? l?.title ?? l?.url ?? ""), url: String(l?.url ?? "") })).filter((l: any) => l.url) : undefined,
     };
-  }).filter((c) => c.text || c.url || c.imageUrl || c.timezone || c.location || c.games?.length || c.links?.length);
+  }).filter((c) => c.text || c.title || c.url || c.imageUrl || c.timezone || c.location || c.games?.length || c.links?.length);
+}
+
+function socialUrl(platform: string, user: string): string {
+  const u = encodeURIComponent(user);
+  const map: Record<string, string> = {
+    twitter: `https://x.com/${u}`, x: `https://x.com/${u}`, instagram: `https://instagram.com/${u}`, tiktok: `https://tiktok.com/@${u}`,
+    youtube: `https://youtube.com/@${u}`, twitch: `https://twitch.tv/${u}`, github: `https://github.com/${u}`, bluesky: `https://bsky.app/profile/${u}`,
+    reddit: `https://reddit.com/user/${u}`, steam: `https://steamcommunity.com/id/${u}`, spotify: `https://open.spotify.com/user/${u}`,
+  };
+  return map[platform.toLowerCase()] ?? `https://${platform}.com/${u}`;
 }
 
 // Signed out: forget per-account state.

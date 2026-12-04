@@ -74,6 +74,28 @@ These notes come from Fog Client's injected scripts (`core.js`, `message-logger.
   - Video, audio, PDF and zip files use a multipart upload through `…/attachments/direct` instead.
 - **GIFs:** `GET /api/gifs` → `{ klipy: { app_key, customer_id }, folders, saved }`. The picker then calls `https://api.klipy.com/api/v1/{app_key}/gifs/search` (or `trending`) with `q`, `page`, `per_page=24`, `customer_id`, `content_filter=medium` and `format_filter`.
 
+### Server admin, account and safety (confirmed December 4, 2026)
+
+- **Servers:** `POST /api/servers {name}`; `GET|PATCH /api/servers/{s}` (`name`, `description`, `default_notification_level`, `system_messages { join_channel_id, lift_channel_id }`); `DELETE /api/servers/{s} {confirm_name, password}`.
+- **Icon and banner:** `POST|DELETE /api/servers/{s}/icon` and `/banner`, multipart `image`. Your avatar and banner: `POST /api/users/avatar` and `/api/users/banner`, multipart `image`.
+- **Channels:** `GET /api/servers/{s}/channels` → `{ categories, channels, permissions }`. Channel types are `text`, `voice` and `stats` (`GET /api/channel-kinds/creatable`).
+- **Categories:** `POST /api/servers/{s}/categories {name}`, `PATCH|DELETE /api/servers/{s}/categories/{id}`, `PUT …/categories/positions {categories}`.
+- **Roles:** `GET /api/servers/{s}/roles` → `{ roles: [{ id, name, color, position, is_everyone, hoist, mentionable, icon_emoji, permissions, updated_at }] }`. Saving is one `PATCH /api/servers/{s}/roles/batch` (multipart `changes` = `{ updates: [{ id, expected_updated_at, …fields }], creates: [{ id: "draft:…", … }], deletes: [{ id, expected_updated_at }], order }`). A member's roles: `PATCH /api/servers/{s}/members/{u}/roles {add, remove}`.
+- **Invites:** `GET /api/servers/{s}/invites` → `{ invites: [{ code, uses, max_uses, created_at, creator_* }] }`; `POST … {max_uses, expires_at, channel_id, force_new}`; `DELETE …/invites/{code}`. Custom link: `PUT /api/servers/{s}/vanity {code}`, `PUT …/vanity/pause {paused}`, `GET …/vanity/check?code=`.
+- **Ownership:** `POST /api/servers/{s}/transfer {new_owner_user_id, confirm_name, password}`, then `…/transfer/accept|deny|cancel`.
+- **Audit log:** `GET /api/servers/{s}/audit-log?limit&before&action_type&actor_id&target_id` → `{ entries: [{ id, action_type, actor, target_user, target_id, target_kind, options { target_name }, changes: [{ key, old, new }], created_at }], has_more }`.
+- **Stats channels:** `GET /api/servers/{s}/channels/{c}/analytics/bundle` → `{ live { member_count, presence_count, voice_count }, scopes { 1h|6h|day|week|month|6months|year|all: { bucket_seconds, series: [{ at, member_count, presence_count, voice_peak }] } }, active_users { live { dau, wau, mau }, scopes } }`; `…/analytics/calendar?year=` → `{ year, days: [{ date, count }] }`; `…/analytics/punchcard?days=` → `{ days, cells: [{ date, hour, count }] }`.
+- **Voice moderation:** `POST /api/servers/{s}/channels/{c}/voice/members/{u}/server-mute {muted}`, `/server-deafen {deafened}`, `/disconnect`; moving someone is `POST /api/servers/{s}/channels/{target}/voice/members/{u}/move`.
+- **Server folders:** `POST /api/servers/@me/folders {name, color}`, `PATCH|DELETE /api/servers/@me/folders/{id} {name, color, emoji}`, `PUT /api/servers/@me/folders/positions {order}`; where each server sits: `PUT /api/servers/@me/settings { servers: [{ server_id, position, folder_id | clear_folder }] }`.
+- **Profile cards:** `PUT /api/users/bento { layout: { version, cards: [{ id, type, data }], desktop: [{ id, w, h }], mobile: [{ id, w, h }] } }`. Card data: `text {content}`, `section {title}`, `link|image|music {url}`, `game {games}`, `time {timezone}`, `weather {location}`, `aboutme { blocks: [{ id, type: markdown|header|link|image|social, content, url, platform, username, order }] }`. Card colors: `PUT /api/users/card-colors {top, bottom}`.
+- **Activity privacy:** `GET|PUT /api/users/activity-settings {sharing, hidden_apps}`. Blocked message visibility and group DM warnings are local settings on Flackle too.
+- **Emoji:** `GET /api/emoji` → `{ packs, favourites, auto_subscribe, auto_subscribe_new, personal_pack_limit }`; `PUT /api/emoji/favourites {emojis}`; `PUT /api/emoji/settings`; `PUT|DELETE /api/emoji-packs/{id}/subscription`; `POST /api/emoji-packs/{id}/emojis` (multipart `image`, `name`); `DELETE …/emojis/{id}`.
+- **GIF folders:** `POST /api/gifs/folders {name}`, `PATCH|DELETE /api/gifs/folders/{id}`, `POST …/{id}/icon`.
+- **Account:** `GET /api/moderation/warnings` → `{ warnings }`, `POST …/warnings/seen`; `GET|POST /api/gdpr {type: "data" | "delete"}`, `POST /api/gdpr/cancel-deletion`; `/api/auth/me` has `deletion_pending`.
+- **Reports:** `POST /api/reports { report_type: "user" | "message", category, subcategory, additional_info, reported_user_id, reported_message_id, reported_channel_id, reported_conversation_id, is_ongoing_issue, is_immediate_danger }`. Categories: harassment, sexual_content, threats, child_safety, scam_fraud, privacy_doxing, illegal, self_harm, other.
+- **Message links:** `https://flackle.com/app/channels/{s}/{c}#message-{id}` and `/app/conversations/{id}#message-{id}`. "Mark as Unread" is local in the web app.
+- **Voice store:** `setVoiceSettings({ inputMode: "voice_activity" | "push_to_talk", noiseCancellation: "on" | "off", inputDeviceId })`, `setPttTransmitting(bool)`, and screen sharing through `mediaSession.startScreenshare()` / `stopScreenshare()` (which call `getDisplayMedia`).
+
 ## WebSocket: `wss://ws.flackle.com/ws`
 
 Frames are JSON `{ type, payload }`.

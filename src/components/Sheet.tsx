@@ -1,7 +1,7 @@
 // Bottom action sheet (long-press menu on a message).
 
 import { useEffect, useRef, type ReactNode } from "react";
-import { Animated, Modal, Pressable, Text, View } from "react-native";
+import { Animated, Modal, Pressable, ScrollView, Text, View, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useTheme } from "../lib/theme/useTheme";
@@ -19,6 +19,7 @@ export function Sheet({ visible, onClose, header, actions }: { visible: boolean;
   const t = useTheme();
   const insets = useSafeAreaInsets();
   const y = useRef(new Animated.Value(400)).current;
+  const { height } = useWindowDimensions();
 
   useEffect(() => {
     if (visible) {
@@ -45,9 +46,10 @@ export function Sheet({ visible, onClose, header, actions }: { visible: boolean;
       >
         <View style={{ alignSelf: "center", width: t.s(38), height: 4, borderRadius: 2, backgroundColor: t.c.border, marginBottom: t.s(8) }} />
         {header ? <View style={{ paddingHorizontal: t.s(18), paddingBottom: t.s(8) }}>{header}</View> : null}
-        {actions.map((a) => (
+        <ScrollView style={{ maxHeight: height * 0.7 }} bounces={false}>
+        {actions.map((a, i) => (
           <Pressable
-            key={a.label}
+            key={a.label + i}
             onPress={() => {
               onClose();
               a.onPress();
@@ -59,9 +61,10 @@ export function Sheet({ visible, onClose, header, actions }: { visible: boolean;
             accessibilityRole="button"
           >
             <Icon name={a.icon} size={21} color={a.danger ? t.c.danger : t.c.textMuted} />
-            <Text style={{ fontSize: t.f(16), color: a.danger ? t.c.danger : t.c.text, fontWeight: "500" }}>{a.label}</Text>
+            <Text style={{ flex: 1, fontSize: t.f(16), color: a.danger ? t.c.danger : t.c.text, fontWeight: "500" }} numberOfLines={2}>{a.label}</Text>
           </Pressable>
         ))}
+        </ScrollView>
       </Animated.View>
     </Modal>
   );

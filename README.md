@@ -37,11 +37,30 @@ Every push to `main` builds both apps on GitHub and, if the Android build opens 
   - profiles show what people are listening to (Spotify, Apple Music, TIDAL, Deezer, Amazon Music) and their Flackle profile cards (about me, links, music, games, local time)
   - your own custom typing indicator in Edit profile
   - calls: turn your camera on, and watch cameras and screen shares in Flackle's call view
+- **Running a server** (tap the server's name, or long-press it → Server settings):
+  - create a server (the **+** at the bottom of the server list) and delete one you own
+  - name, description, icon, banner, default notifications, and welcome and lift messages
+  - roles: create, edit (name, color, emoji icon, shown separately, mentionable, every permission) and delete
+  - categories: create, rename and delete, and move channels between them; stats channels too
+  - invites: make them (uses and expiry), see and revoke them, and set a custom invite link or pause it
+  - transfer ownership, audit log, bans, lifts
+  - stats channels: members and online now, activity history, active users, the activity calendar and the message punch card
+  - in voice, tap someone to mute or deafen them for everyone, move them or disconnect them (with the permissions)
+- **Messages:** Mark unread, Copy message link and Report message in the long-press menu. Full markdown: `#` headings, `-#` small text, `>` and `>>>` quotes, ` ``` ` code blocks, bullet and numbered lists, `||spoilers||`, `__underline__`, `***bold italic***` and `[masked links](https://…)`. React with your custom emoji and favorites.
+- **Your account (You tab):**
+  - profile cards: banner, card colors, and the cards on your profile (about me with text, headings, links, pictures and socials; notes, sections, links, pictures, music, games, local time, weather)
+  - privacy & safety: share your activity or not, apps never to show, how blocked people's messages look (hidden, collapsed or shown), group DM warnings, blocked list
+  - emoji packs (use or not, add emoji to packs you manage) and favorites; GIF folders; server folders (long-press a folder to rename, recolor or remove it, and move servers in with "Move to folder")
+  - account standing (warnings), request your data, delete your account (or cancel that), Flackle membership
+  - report people from their profile
+- **Voice settings:** push to talk (a big Hold to talk button in calls), echo cancellation, noise suppression and automatic volume (each can be turned off), pick the microphone, and on Android where calls play (speaker, earpiece or Bluetooth).
+- **Share your screen from Android:** the Share screen button in a call. Android asks first and shows that you're sharing; stop from the call or the notification.
 - **Videos, custom emoji and stickers:** videos play right in the chat with controls and full screen. GIF-style videos loop on their own. Flackle's custom and animated emoji show in messages and reactions (big when a message is only emoji), and your own emoji packs are in the composer's emoji tab. KLIPY stickers show without a box behind them.
 - **Server folders:** the server list matches Flackle's order and folders. Tap a folder to open or close it. Servers joined, left or moved on another device show up when you come back to the app.
 - **Notifications:**
   - banners while the app is open
-  - on Android, instant notifications in the background and with the app swiped away ("Stay connected in the background", a foreground service in `modules/keep-alive`)
+  - on Android, instant notifications in the background and with the app swiped away ("Stay connected in the background", a foreground service in `modules/keep-alive`). If Android closes the app anyway, or the phone restarts, the service comes back by itself and starts the connection without opening the app (`src/lib/boot.ts`).
+  - on iPhone, "Stay connected in the background" (off by default) keeps the app running with a silent sound so messages and calls notify right away. It uses more battery.
   - otherwise a background check about every 15 minutes (DMs and server pings)
   - read state syncs with Flackle: reading a chat on the phone marks it read on flackle.com and vice versa, and notifications for chats you've read go away
   - real push once Flackle's server supports it (`docs/PUSH.md`)
@@ -89,7 +108,9 @@ Flackle's own voice engine runs in an invisible copy of flackle.com/app, signed 
 - **"Connected"** comes from the call connection itself.
 - **If joining can't find the channel,** tap **Page** on the call screen and join there yourself.
 
-On iPhone a call may pause when the app goes to the background.
+On iPhone a call may pause when the app goes to the background; "Stay connected in the background" helps keep it going.
+
+**Screen sharing from Android:** phones' web views can't capture the screen, so the app does it with Android's screen capture (`modules/keep-alive`, `ScreenShare.kt`). Frames are served only on the phone itself (127.0.0.1, behind a random secret path) to the call page, which draws them into a canvas and shares that through Flackle's own screen sharing.
 
 ## Project layout
 

@@ -250,6 +250,7 @@ export function ProfileSheet() {
                   <SmallAction icon="person-add-outline" label="Add friend" onPress={() => friends.add(user.username).then(toast)} />
                 ) : null}
                 {!friends.blocked.some((u) => u.id === uid) ? <SmallAction icon="ban-outline" label="Block" danger onPress={() => friends.block(uid).then(() => toast(`Blocked ${user.displayName}`))} /> : null}
+                <SmallAction icon="flag-outline" label="Report" danger onPress={() => { close(); router.push({ pathname: "/report", params: { kind: "user", userId: uid, name: user.displayName } }); }} />
               </View>
             ) : null}
 

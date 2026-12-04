@@ -85,6 +85,8 @@ export function VoiceHost() {
         allowsInlineMediaPlayback
         mediaPlaybackRequiresUserAction={false}
         mediaCapturePermissionGrantType="grant"
+        // Screen sharing reads its frames from this phone (127.0.0.1); allow that from the page.
+        mixedContentMode="always"
         setSupportMultipleWindows={false}
         androidLayerType="hardware"
         style={{ flex: 1, backgroundColor: t.c.bg }}
@@ -147,10 +149,10 @@ export function VoiceBar() {
   );
 }
 
-export function ParticipantTile({ p, size }: { p: VoiceParticipant; size: number }) {
+export function ParticipantTile({ p, size, onLongPress }: { p: VoiceParticipant; size: number; onLongPress?: () => void }) {
   const t = useTheme();
   return (
-    <View style={{ width: size, alignItems: "center", gap: t.s(8) }}>
+    <Pressable onLongPress={onLongPress} onPress={onLongPress} delayLongPress={300} disabled={!onLongPress} accessibilityHint={onLongPress ? "Opens options for this person" : undefined} style={{ width: size, alignItems: "center", gap: t.s(8) }}>
       <View style={{ padding: 3, borderRadius: 999, borderWidth: 3, borderColor: p.speaking ? t.c.success : "transparent" }}>
         <Avatar name={p.name} url={p.avatarUrl} size={Math.min(84, size * 0.62) / (t.s(1) || 1)} />
         {p.muted || p.deafened ? (
@@ -174,7 +176,7 @@ export function ParticipantTile({ p, size }: { p: VoiceParticipant; size: number
           <Text style={{ color: "#fff", fontSize: t.f(11), fontWeight: "800" }}>{p.sharing ? "LIVE" : "VIDEO"}</Text>
         </Pressable>
       ) : null}
-    </View>
+    </Pressable>
   );
 }
 
@@ -189,7 +191,7 @@ export function CallButton({ icon, label, onPress, active, danger }: { icon: Ico
         accessibilityRole="button"
         accessibilityLabel={label}
         accessibilityState={{ selected: !!active }}
-        style={({ pressed }) => ({ width: t.s(62), height: t.s(62), borderRadius: t.s(31), backgroundColor: bg, alignItems: "center", justifyContent: "center", opacity: pressed ? 0.8 : 1 })}
+        style={({ pressed }) => ({ width: t.s(56), height: t.s(56), borderRadius: t.s(28), backgroundColor: bg, alignItems: "center", justifyContent: "center", opacity: pressed ? 0.8 : 1 })}
       >
         <Icon name={icon} size={26} color={fg} style={danger ? { transform: [{ rotate: "135deg" }] } : undefined} />
       </Pressable>

@@ -94,6 +94,20 @@ export default function RootLayout() {
         <Stack.Screen name="diagnostics" options={{ title: "Diagnostics" }} />
         <Stack.Screen name="teach" options={{ title: "Set up features", presentation: "modal" }} />
         <Stack.Screen name="voice/[serverId]/[channelId]" options={{ title: "Voice" }} />
+        <Stack.Screen name="server-settings/[serverId]" options={{ title: "Server settings" }} />
+        <Stack.Screen name="server-roles/[serverId]" options={{ title: "Roles" }} />
+        <Stack.Screen name="server-channels/[serverId]" options={{ title: "Channels" }} />
+        <Stack.Screen name="server-invites/[serverId]" options={{ title: "Invites" }} />
+        <Stack.Screen name="audit-log/[serverId]" options={{ title: "Audit log" }} />
+        <Stack.Screen name="stats/[serverId]/[channelId]" options={{ title: "Stats" }} />
+        <Stack.Screen name="create-server" options={{ title: "Create a server", presentation: "modal" }} />
+        <Stack.Screen name="profile-cards" options={{ title: "Profile cards" }} />
+        <Stack.Screen name="privacy" options={{ title: "Privacy & safety" }} />
+        <Stack.Screen name="emoji-packs" options={{ title: "Emoji" }} />
+        <Stack.Screen name="gif-folders" options={{ title: "GIF folders" }} />
+        <Stack.Screen name="account" options={{ title: "Account" }} />
+        <Stack.Screen name="voice-settings" options={{ title: "Voice" }} />
+        <Stack.Screen name="report" options={{ title: "Report", presentation: "modal" }} />
       </Stack>
       <SocketHost />
       <VoiceHost />

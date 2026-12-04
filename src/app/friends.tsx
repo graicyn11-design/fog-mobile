@@ -1,7 +1,7 @@
 // Friends, like Discord's: Online, All, Pending (incoming and outgoing requests) and Blocked,
 // plus Add Friend by username. Tap someone for their profile; the chat button opens your DM.
 
-import { Stack, useRouter } from "expo-router";
+import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import { Alert, Platform, Pressable, ScrollView, SectionList, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -26,7 +26,8 @@ export default function FriendsScreen() {
   const profiles = usePeople((s) => s.profiles);
   const activities = usePeople((s) => s.activities);
   const show = useProfile((s) => s.show);
-  const [tab, setTab] = useState<Tab>("online");
+  const params = useLocalSearchParams<{ tab?: string; pick?: string }>();
+  const [tab, setTab] = useState<Tab>(params.tab === "blocked" || params.tab === "pending" || params.tab === "all" ? params.tab : "online");
   const [name, setName] = useState("");
   const [sending, setSending] = useState(false);
   // New group DM: pick friends, then create.

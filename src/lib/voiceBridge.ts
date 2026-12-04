@@ -67,14 +67,27 @@ export const VOICE_BRIDGE = `
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", quiet); else quiet();
 
   // ---- hooks installed before Flackle's scripts run ----
-  // Always cancel echo and noise, in mono: a phone's speaker is right next to its mic.
+  // Cancel echo and noise, in mono: a phone's speaker is right next to its mic. Each can be
+  // switched off in the app's voice settings (opts, set with setOptions).
+  var opts = { echo: true, noise: true, agc: true, ptt: false, flackleNoise: false, deviceId: "" };
   var phoneAudio = function (a) {
     var o = a && typeof a === "object" ? Object.assign({}, a) : {};
-    o.echoCancellation = true;
-    o.noiseSuppression = true;
-    o.autoGainControl = true;
+    o.echoCancellation = !!opts.echo;
+    o.noiseSuppression = !!opts.noise;
+    o.autoGainControl = !!opts.agc;
     o.channelCount = { ideal: 1 };
     return o;
+  };
+  // Flackle's own voice settings: push to talk, its noise cancellation, which microphone.
+  var applyFlackleSettings = function (vs) {
+    try {
+      var st = vs.getState();
+      if (st.setVoiceSettings) {
+        var v = { inputMode: opts.ptt ? "push_to_talk" : "voice_activity", noiseCancellation: opts.flackleNoise ? "on" : "off" };
+        if (opts.deviceId) v.inputDeviceId = opts.deviceId;
+        st.setVoiceSettings(v);
+      }
+    } catch (e) {}
   };
   var md = navigator.mediaDevices;
   if (md && md.getUserMedia) {
@@ -85,6 +98,77 @@ export const VOICE_BRIDGE = `
         function (err) { post("error", { reason: "mic", message: String((err && err.name) || err) }); throw err; });
     };
   }
+  // ---- sharing the phone's screen ----
+  // Phones' web views can't capture the screen, so the app does it (Android's screen capture)
+  // and serves the frames on this phone; here they're drawn into a canvas whose stream is what
+  // Flackle shares. screenReady/screenFailed are called by the app after you allow it.
+  var screen = { pending: null, stop: null };
+  if (md) {
+    md.getDisplayMedia = function () {
+      return new Promise(function (resolve, reject) {
+        if (screen.pending) screen.pending.reject(new DOMException("Replaced", "AbortError"));
+        screen.pending = { resolve: resolve, reject: reject };
+        post("screen-request", {});
+      });
+    };
+  }
+  var screenReady = function (info) {
+    var p = screen.pending;
+    screen.pending = null;
+    if (!p) return;
+    try {
+      var canvas = document.createElement("canvas");
+      canvas.width = info.width || 720; canvas.height = info.height || 1280;
+      var ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#000"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+      var fps = info.fps || 12;
+      var stream = canvas.captureStream(fps);
+      var track = stream.getVideoTracks()[0];
+      var stopped = false;
+      var stop = function (fromPhone) {
+        if (stopped) return;
+        stopped = true;
+        screen.stop = null;
+        try { nativeTrackStop.call(track); } catch (e) {}
+        try { track.dispatchEvent(new Event("ended")); } catch (e) {}
+        if (fromPhone) {
+          var vs = voiceStore(); var ms = vs && vs.getState().mediaSession;
+          try { if (ms && ms.stopScreenshare) ms.stopScreenshare(); } catch (e) {}
+        } else post("screen-stopped", {});
+      };
+      var nativeTrackStop = track.stop;
+      track.stop = function () { stop(false); };
+      screen.stop = stop;
+      (async function () {
+        var misses = 0;
+        while (!stopped) {
+          var t0 = Date.now();
+          try {
+            var r = await fetch(info.url + "?t=" + t0, { cache: "no-store" });
+            if (r.status === 200) {
+              var bmp = await createImageBitmap(await r.blob());
+              if (canvas.width !== bmp.width || canvas.height !== bmp.height) { canvas.width = bmp.width; canvas.height = bmp.height; }
+              ctx.drawImage(bmp, 0, 0);
+              if (bmp.close) bmp.close();
+              misses = 0;
+            } else if (r.status === 410 || r.status === 404) { stop(true); break; }
+          } catch (e) { if (++misses > 40) { stop(true); break; } }
+          var left = 1000 / fps - (Date.now() - t0);
+          if (left > 0) await wait(left);
+        }
+      })();
+      p.resolve(stream);
+    } catch (e) {
+      p.reject(e);
+      post("screen-stopped", {});
+    }
+  };
+  var screenFailed = function () {
+    var p = screen.pending;
+    screen.pending = null;
+    if (p) p.reject(new DOMException("Permission denied", "NotAllowedError"));
+  };
+
   // ...including when the page changes settings on a mic that's already open.
   try {
     var MST = window.MediaStreamTrack && window.MediaStreamTrack.prototype;
@@ -238,6 +322,7 @@ export const VOICE_BRIDGE = `
           return await domJoin(t);
         }
         watchStore(vs);
+        applyFlackleSettings(vs);
         var scope = t.kind === "dm" ? { kind: "dm", conversationId: String(t.conversationId) } : { kind: "guild", serverId: String(t.serverId), channelId: String(t.channelId) };
         // The web app checks channel permissions it loads in the background, so a join right after
         // the page opens can be ignored; try a few times.
@@ -296,6 +381,43 @@ export const VOICE_BRIDGE = `
       var vs = voiceStore();
       try { if (vs && vs.getState().startWatchingScreenshare) vs.getState().startWatchingScreenshare(String(userId)); } catch (e) {}
     },
+    // Voice settings from the app (echo/noise/gain on the mic, push to talk, microphone).
+    setOptions: function (o) {
+      opts = Object.assign(opts, o || {});
+      localStreams.forEach(function (s) { s.getAudioTracks().forEach(function (t) { try { t.applyConstraints({}); } catch (e) {} }); });
+      var vs = voiceStore();
+      if (vs) applyFlackleSettings(vs);
+    },
+    // Push to talk: talking while the button is held.
+    ptt: function (on) {
+      var vs = voiceStore();
+      try { if (vs && vs.getState().setPttTransmitting) vs.getState().setPttTransmitting(!!on); } catch (e) {}
+    },
+    // The microphones the call can use.
+    devices: async function () {
+      try {
+        var list = await navigator.mediaDevices.enumerateDevices();
+        post("devices", { inputs: list.filter(function (d) { return d.kind === "audioinput"; }).map(function (d) { return { id: d.deviceId, label: d.label || "Microphone" }; }) });
+      } catch (e) { post("devices", { inputs: [] }); }
+    },
+    // Your screen on or off, through Flackle's own screen sharing.
+    shareScreen: async function (on) {
+      var vs = voiceStore();
+      var ms = vs && vs.getState().mediaSession;
+      if (!ms) return post("error", { reason: "screen" });
+      try {
+        if (on) {
+          var r = await ms.startScreenshare();
+          if (r && r.ok === false && r.reason !== "cancelled") post("error", { reason: "screen" });
+          if (r && r.ok === false) post("screen-stopped", {});
+        } else {
+          if (screen.stop) screen.stop(false);
+          await ms.stopScreenshare();
+        }
+      } catch (e) { post("error", { reason: "screen" }); post("screen-stopped", {}); }
+    },
+    screenReady: screenReady,
+    screenFailed: screenFailed,
     setDeafen: function (v) {
       var vs = voiceStore();
       if (vs && vs.getState().connection) { if (!!vs.getState().localState.selfDeafen !== !!v) vs.getState().toggleDeafen(); return; }
@@ -308,5 +430,8 @@ export const VOICE_BRIDGE = `
 true;
 `;
 
-export const voiceCall = (fn: "join" | "leave" | "setMute" | "setDeafen" | "setVisible" | "setCamera" | "watch", arg?: unknown) =>
+export const voiceCall = (
+  fn: "join" | "leave" | "setMute" | "setDeafen" | "setVisible" | "setCamera" | "watch" | "setOptions" | "ptt" | "devices" | "shareScreen" | "screenReady" | "screenFailed",
+  arg?: unknown
+) =>
   `window.__appVoice && window.__appVoice.${fn}(${arg === undefined ? "" : JSON.stringify(arg)}); true;`;

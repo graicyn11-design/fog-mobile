@@ -12,6 +12,7 @@ import { LiveBackend } from "./flackle/live";
 import { Rest } from "./flackle/rest";
 import { clearPendingSignIn, clearSession, loadPendingSignIn, loadSession, saveSession, type Session } from "./flackle/session";
 import { setKeepAlive } from "./keepAlive";
+import { setIosKeepAlive } from "./iosKeepAlive";
 import { ensurePermission, initNotifications, registerPush } from "./notify";
 import { useSettings } from "./settings";
 import { useChat } from "./store";
@@ -89,6 +90,7 @@ export const useAuth = create<Auth>()((set, get) => {
       useVoice.getState().leave();
       useChat.getState().stop();
       setKeepAlive(false);
+      setIosKeepAlive(false);
       await setBackgroundCheck(false);
       if (Platform.OS !== "web") Notifications.setBadgeCountAsync(0).catch(() => {});
       await clearSession().catch(() => {});
@@ -97,14 +99,22 @@ export const useAuth = create<Auth>()((set, get) => {
     },
 
     async setupNotifications() {
-      if (get().mode !== "live") return setKeepAlive(false);
+      if (get().mode !== "live") {
+        setIosKeepAlive(false);
+        return setKeepAlive(false);
+      }
       if (!useSettings.getState().notifications) {
         setKeepAlive(false);
+        setIosKeepAlive(false);
         return setBackgroundCheck(false);
       }
       const ok = await ensurePermission().catch(() => false);
-      if (!ok) return setKeepAlive(false);
+      if (!ok) {
+        setIosKeepAlive(false);
+        return setKeepAlive(false);
+      }
       setKeepAlive(true);
+      setIosKeepAlive(true);
       await setBackgroundCheck(true);
       const b = useChat.getState().backend;
       if (b?.kind === "live") registerPush((b as LiveBackend).rest).catch(() => {});

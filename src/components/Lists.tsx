@@ -23,6 +23,9 @@ import { Sheet, type SheetAction } from "./Sheet";
 import { ChannelEditor, ChannelMenu } from "./ChannelMenu";
 import { can, leaveServer, loadChannelSettings, loadPerms, PERM, useChannelPrefs, usePerms } from "../lib/extras";
 import { toast } from "../lib/toast";
+import { createServerFolder, deleteServerFolder, editServerFolder, FOLDER_COLORS, moveServerToFolder } from "../lib/account";
+import type { ServerFolder } from "../lib/flackle/types";
+import { Prompt } from "./Prompt";
 import { Avatar, Badge, Button, EmptyState, Icon, Loading, PresenceAvatar, type IconName } from "./ui";
 
 /** Which server folders are open (kept between launches, like Discord). */
@@ -90,7 +93,14 @@ export function ServerRail() {
     return <RailServer key={id} server={s} active={id === selected} unreadCount={serverUnread(unread, id)} pings={serverUnread(mentions, id)} onPress={() => select(id)} onLongPress={() => setMenuFor(s)} muted={(allPrefs[id]?.mutedUntil ?? 0) > Date.now()} />;
   };
   const [menuFor, setMenuFor] = useState<Server | null>(null);
-  const [menuPage, setMenuPage] = useState<"main" | "mute" | "notify">("main");
+  const [menuPage, setMenuPage] = useState<"main" | "mute" | "notify" | "folder">("main");
+  // Folders: long-press a folder to rename, recolor or remove it; servers move in and out from
+  // their own menu ("Move to folder").
+  const [folderMenu, setFolderMenu] = useState<ServerFolder | null>(null);
+  const [folderPage, setFolderPage] = useState<"main" | "color">("main");
+  const [naming, setNaming] = useState<{ folder?: ServerFolder; serverId?: Id } | null>(null);
+  const folders = items.filter((i): i is { kind: "folder"; folder: ServerFolder } => i.kind === "folder").map((i) => i.folder);
+  const me = useChat((s) => s.me);
   const prefs = useChat((s) => (menuFor ? s.serverPrefs[menuFor.id] : undefined));
   const menuPerms = usePerms((s) => (menuFor ? s.bySrv[menuFor.id] : undefined));
   useEffect(() => {
@@ -101,8 +111,15 @@ export function ServerRail() {
     setMenuFor(null);
     setMenuPage("main");
   };
+  const inFolder = menuFor ? folders.find((f) => f.serverIds.includes(menuFor.id)) : undefined;
   const menuActions: SheetAction[] = !menuFor
     ? []
+    : menuPage === "folder"
+      ? [
+          ...folders.filter((f) => f.id !== inFolder?.id).map((f) => ({ label: f.name || "Folder", icon: "folder-outline" as IconName, onPress: () => moveServerToFolder(menuFor.id, f.id).catch(() => toast("Couldn't move it.")) })),
+          { label: "New folder…", icon: "add-circle-outline" as IconName, onPress: () => setTimeout(() => setNaming({ serverId: menuFor.id }), 250) },
+          ...(inFolder ? [{ label: `Take out of ${inFolder.name || "folder"}`, icon: "exit-outline" as IconName, onPress: () => moveServerToFolder(menuFor.id, null).catch(() => toast("Couldn't move it.")) }] : []),
+        ]
     : menuPage === "mute"
       ? ([
           ["For 15 minutes", 15],
@@ -136,6 +153,10 @@ export function ServerRail() {
                   .then((link) => Share.share({ message: link }).catch(() => Clipboard.setStringAsync(link).then(() => toast("Invite link copied"))))
                   .catch(() => toast("Couldn't make an invite. You may not have permission.")),
             },
+            ...(menuFor.ownerId === me?.id || can(menuPerms, PERM.MANAGE_SERVER) || can(menuPerms, PERM.MANAGE_ROLES) || can(menuPerms, PERM.MANAGE_CHANNELS) || can(menuPerms, PERM.VIEW_AUDIT_LOG)
+              ? [{ label: "Server settings", icon: "settings-outline" as IconName, onPress: () => router.push({ pathname: "/server-settings/[serverId]", params: { serverId: menuFor.id } }) }]
+              : []),
+            { label: "Move to folder…", icon: "folder-open-outline", onPress: () => setTimeout(() => { setMenuFor(menuFor); setMenuPage("folder"); }, 250) },
             { label: "Lift this server", icon: "rocket-outline", onPress: () => router.push({ pathname: "/lifts", params: { server: menuFor.id } }) },
             ...(can(menuPerms, PERM.BAN) ? [{ label: "Bans", icon: "hammer-outline" as IconName, onPress: () => router.push({ pathname: "/bans/[serverId]", params: { serverId: menuFor.id } }) }] : []),
             { label: "Copy server ID", icon: "finger-print-outline", onPress: () => Clipboard.setStringAsync(menuFor.id).then(() => toast("Copied server ID")) },
@@ -159,8 +180,38 @@ export function ServerRail() {
     <Sheet
       visible={!!menuFor}
       onClose={closeMenu}
-      header={menuFor ? <Text style={{ color: t.c.text, fontSize: t.f(16), fontWeight: "800" }}>{menuPage === "mute" ? `Mute ${menuFor.name}` : menuPage === "notify" ? "Notification settings" : menuFor.name}</Text> : undefined}
+      header={menuFor ? <Text style={{ color: t.c.text, fontSize: t.f(16), fontWeight: "800" }}>{menuPage === "mute" ? `Mute ${menuFor.name}` : menuPage === "notify" ? "Notification settings" : menuPage === "folder" ? `Move ${menuFor.name} to` : menuFor.name}</Text> : undefined}
       actions={menuActions}
+    />
+    <Sheet
+      visible={!!folderMenu}
+      onClose={() => { setFolderMenu(null); setFolderPage("main"); }}
+      header={folderMenu ? <Text style={{ color: t.c.text, fontSize: t.f(16), fontWeight: "800" }}>{folderPage === "color" ? "Folder color" : folderMenu.name || "Folder"}</Text> : undefined}
+      actions={
+        !folderMenu
+          ? []
+          : folderPage === "color"
+            ? FOLDER_COLORS.map((c, i) => ({ label: ["Blurple", "Green", "Yellow", "Red", "Pink", "Purple", "Teal", "Gray"][i] ?? c, icon: (folderMenu.color === c ? "ellipse" : "ellipse-outline") as IconName, onPress: () => editServerFolder(folderMenu.id, { color: c }).catch(() => toast("Couldn't change it.")) }))
+            : [
+                { label: "Rename folder", icon: "pencil-outline", onPress: () => setTimeout(() => setNaming({ folder: folderMenu }), 250) },
+                { label: "Change color", icon: "color-palette-outline", onPress: () => setTimeout(() => { setFolderMenu(folderMenu); setFolderPage("color"); }, 250) },
+                { label: "Mark all as read", icon: "checkmark-done-outline", onPress: () => folderMenu.serverIds.forEach((id) => void markServerRead(id)) },
+                { label: "Remove folder", icon: "trash-outline", danger: true, onPress: () => deleteServerFolder(folderMenu.id).then(() => toast("Folder removed. Its servers stay.")) },
+              ]
+      }
+    />
+    <Prompt
+      visible={!!naming}
+      title={naming?.folder ? "Rename folder" : "New folder"}
+      initial={naming?.folder?.name ?? ""}
+      placeholder="Folder name"
+      submitLabel={naming?.folder ? "Rename" : "Create folder"}
+      onClose={() => setNaming(null)}
+      onSubmit={(name) => {
+        const n = naming;
+        if (n?.folder) editServerFolder(n.folder.id, { name }).catch(() => toast("Couldn't rename it."));
+        else if (n?.serverId) createServerFolder(name, FOLDER_COLORS[folders.length % FOLDER_COLORS.length], [n.serverId]).catch(() => toast("Couldn't make the folder."));
+      }}
     />
     <ScrollView
       style={{ width: t.s(72), backgroundColor: t.c.rail, flexGrow: 0 }}
@@ -180,6 +231,8 @@ export function ServerRail() {
         const header = (
           <Pressable
             onPress={() => toggle(f.id)}
+            onLongPress={() => setFolderMenu(f)}
+            delayLongPress={350}
             accessibilityRole="button"
             accessibilityLabel={`Folder ${label}, ${members.length} servers${!isOpen && pings ? `, ${pings} ${pings === 1 ? "mention" : "mentions"}` : !isOpen && n ? ", unread messages" : ""}`}
             accessibilityState={{ expanded: isOpen }}
@@ -226,6 +279,14 @@ export function ServerRail() {
           </View>
         );
       })}
+      <Pressable
+        onPress={() => router.push("/create-server")}
+        accessibilityRole="button"
+        accessibilityLabel="Create a server"
+        style={({ pressed }) => ({ width: t.s(size - 6), height: t.s(size - 6), borderRadius: t.s(16), backgroundColor: pressed ? t.c.success : t.c.surface, alignItems: "center", justifyContent: "center" })}
+      >
+        <Icon name="add" size={26} color={t.c.success} />
+      </Pressable>
     </ScrollView>
     </>
   );
@@ -284,9 +345,19 @@ export function ChannelList({ onOpen, activeChannelId }: { onOpen: (c: Channel) 
     <View style={{ flex: 1, backgroundColor: t.c.surface }}>
       <View style={{ paddingHorizontal: t.s(16), paddingTop: t.s(16), paddingBottom: t.s(10), borderBottomWidth: 1, borderBottomColor: t.c.border }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: t.s(10) }}>
-          <Text style={{ flex: 1, color: t.c.text, fontSize: t.f(20), fontWeight: "800" }} numberOfLines={1}>
-            {server?.name}
-          </Text>
+          <Pressable
+            style={{ flex: 1 }}
+            onPress={() => router.push({ pathname: "/server-settings/[serverId]", params: { serverId } })}
+            accessibilityRole="button"
+            accessibilityLabel={`${server?.name ?? "Server"} settings`}
+          >
+            <View style={{ flexDirection: "row", alignItems: "center", gap: t.s(4) }}>
+              <Text style={{ flexShrink: 1, color: t.c.text, fontSize: t.f(20), fontWeight: "800" }} numberOfLines={1}>
+                {server?.name}
+              </Text>
+              <Icon name="chevron-forward" size={18} color={t.c.textFaint} />
+            </View>
+          </Pressable>
           {can(perms, PERM.MANAGE_CHANNELS) ? (
             <Pressable onPress={() => setCreating(true)} hitSlop={8} accessibilityRole="button" accessibilityLabel="Create channel">
               <Icon name="add-circle-outline" size={24} color={t.c.textMuted} />
@@ -337,7 +408,7 @@ export function ChannelList({ onOpen, activeChannelId }: { onOpen: (c: Channel) 
                 accessibilityRole="button"
                 accessibilityLabel={`${voice ? "Voice channel" : "Channel"} ${item.name}${pings ? `, ${pings} ${pings === 1 ? "mention" : "mentions"}` : n ? ", unread" : ""}`}
               >
-                <Icon name={voice ? "volume-medium-outline" : "chatbox-outline"} size={19} color={n || active ? t.c.text : t.c.textFaint} />
+                <Icon name={voice ? "volume-medium-outline" : item.kind === "stats" ? "stats-chart-outline" : "chatbox-outline"} size={19} color={n || active ? t.c.text : t.c.textFaint} />
                 <Text style={{ flex: 1, color: n || active ? t.c.text : t.c.textMuted, fontSize: t.f(15.5), fontWeight: n ? "700" : "500" }} numberOfLines={1}>
                   {item.name}
                 </Text>

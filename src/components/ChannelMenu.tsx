@@ -94,7 +94,7 @@ export function ChannelEditor({ visible, serverId, channel, categoryId, onClose 
   const insets = useSafeAreaInsets();
   const [name, setName] = useState("");
   const [topic, setTopic] = useState("");
-  const [kind, setKind] = useState<"text" | "voice">("text");
+  const [kind, setKind] = useState<"text" | "voice" | "stats">("text");
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (!visible) return;
@@ -127,16 +127,19 @@ export function ChannelEditor({ visible, serverId, channel, categoryId, onClose 
         <Text style={{ color: t.c.text, fontSize: t.f(18), fontWeight: "800" }}>{channel ? `Edit #${channel.name}` : "Create channel"}</Text>
         {!channel ? (
           <View style={{ flexDirection: "row", gap: t.s(8) }}>
-            {(["text", "voice"] as const).map((k) => (
+            {(["text", "voice", "stats"] as const).map((k) => (
               <Pressable key={k} onPress={() => setKind(k)} accessibilityRole="radio" accessibilityState={{ selected: kind === k }} style={{ flex: 1, flexDirection: "row", gap: t.s(8), alignItems: "center", justifyContent: "center", height: t.s(42), borderRadius: t.s(10), backgroundColor: kind === k ? t.c.accent : t.c.surfaceAlt }}>
-                <Icon name={k === "text" ? "chatbox-outline" : "volume-medium-outline"} size={18} color={kind === k ? "#fff" : t.c.text} />
-                <Text style={{ color: kind === k ? "#fff" : t.c.text, fontWeight: "700", fontSize: t.f(14) }}>{k === "text" ? "Text" : "Voice"}</Text>
+                <Icon name={k === "text" ? "chatbox-outline" : k === "voice" ? "volume-medium-outline" : "stats-chart-outline"} size={18} color={kind === k ? "#fff" : t.c.text} />
+                <Text style={{ color: kind === k ? "#fff" : t.c.text, fontWeight: "700", fontSize: t.f(14) }}>{k === "text" ? "Text" : k === "voice" ? "Voice" : "Stats"}</Text>
               </Pressable>
             ))}
           </View>
         ) : null}
         <TextInput value={name} onChangeText={setName} placeholder="channel-name" placeholderTextColor={t.c.textFaint} autoCapitalize="none" style={field} accessibilityLabel="Channel name" />
-        {channel && channel.kind !== "voice" ? (
+        {!channel && kind === "stats" ? (
+          <Text style={{ color: t.c.textMuted, fontSize: t.f(13), lineHeight: t.f(18) }}>A stats channel shows the server's activity: members online, a calendar and a punch card.</Text>
+        ) : null}
+        {channel && channel.kind === "text" ? (
           <TextInput value={topic} onChangeText={setTopic} placeholder="Topic (optional)" placeholderTextColor={t.c.textFaint} style={field} accessibilityLabel="Channel topic" />
         ) : null}
         <Button title={busy ? "Saving…" : channel ? "Save" : "Create"} icon="checkmark" onPress={save} disabled={busy || !name.trim()} />

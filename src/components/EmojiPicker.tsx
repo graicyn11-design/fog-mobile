@@ -8,6 +8,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useTheme } from "../lib/theme/useTheme";
 import { pluginOn } from "../lib/fog";
+import { useEmojiPacks } from "../lib/account";
 import { CUSTOM_EMOJI, emojiToken, emojiUrl, useCustomEmoji } from "../lib/customEmoji";
 
 export const QUICK = ["👍", "❤️", "😂", "😮", "😢", "🔥"];
@@ -36,6 +37,10 @@ export function EmojiGrid({ onPick, width, custom = false }: { onPick: (e: strin
   const t = useTheme();
   const [recent, setRecent] = useState<string[]>([]);
   const mine = useCustomEmoji((s) => s.list);
+  const favourites = useEmojiPacks((s) => s.favourites);
+  useEffect(() => {
+    if (custom) void useEmojiPacks.getState().load();
+  }, [custom]);
 
   useEffect(() => {
     AsyncStorage.getItem(RECENT_KEY)
@@ -46,15 +51,21 @@ export function EmojiGrid({ onPick, width, custom = false }: { onPick: (e: strin
   // Cells fill the width: 8 per row on a phone, more on wider screens.
   const perRow = Math.max(8, Math.floor((width - 24) / 48));
   const cell = Math.floor((width - 24) / perRow);
-  // Your Flackle emoji packs (in messages only; reactions use standard emoji).
+  // Your Flackle emoji packs and favorites (in messages and reactions).
   const packs: [string, string][] = [];
+  const favs = custom ? favourites.filter((f) => CUSTOM_EMOJI.test(f) || !/^\d+$/.test(f)) : [];
   if (custom) {
     const byPack = new Map<string, string[]>();
     for (const e of mine) byPack.set(e.pack, [...(byPack.get(e.pack) ?? []), emojiToken(e)]);
     for (const [name, list] of byPack) packs.push([name, list.join(" ")]);
   }
   const recents = custom ? recent : recent.filter((e) => !CUSTOM_EMOJI.test(e));
-  const sections = [...(recents.length ? [["Recent", recents.join(" ")] as [string, string]] : []), ...packs, ...CATEGORIES];
+  const sections = [
+    ...(favs.length ? [["Favorites", favs.join(" ")] as [string, string]] : []),
+    ...(recents.length ? [["Recent", recents.join(" ")] as [string, string]] : []),
+    ...packs,
+    ...CATEGORIES,
+  ];
 
   return (
     <ScrollView contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: t.s(16) }} keyboardShouldPersistTaps="handled">
@@ -91,7 +102,7 @@ export function EmojiGrid({ onPick, width, custom = false }: { onPick: (e: strin
 }
 
 /** Bottom sheet for picking a reaction. */
-export function EmojiPicker({ visible, onClose, onPick }: { visible: boolean; onClose: () => void; onPick: (e: string) => void }) {
+export function EmojiPicker({ visible, onClose, onPick, custom = false }: { visible: boolean; onClose: () => void; onPick: (e: string) => void; custom?: boolean }) {
   const t = useTheme();
   const insets = useSafeAreaInsets();
   const width = Math.min(t.width, 560);
@@ -108,6 +119,7 @@ export function EmojiPicker({ visible, onClose, onPick }: { visible: boolean; on
         {visible ? (
           <EmojiGrid
             width={width}
+            custom={custom}
             onPick={(e) => {
               onClose();
               onPick(e);

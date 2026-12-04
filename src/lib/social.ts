@@ -352,11 +352,8 @@ export async function uploadAvatar(file: { uri: string; name: string; mimeType: 
   const r = rest();
   if (!r) return;
   let res: any;
-  try {
-    res = await r.uploadFile("/api/users/avatar", "POST", "file", file, () => {});
-  } catch {
-    res = await r.uploadFile("/api/users/avatar", "POST", "avatar", file, () => {});
-  }
+  // Flackle's settings send the picture as "image".
+  res = await r.uploadFile("/api/users/avatar", "POST", "image", file, () => {});
   const url = res?.avatar_url ?? res?.url ?? res?.user?.avatar_url;
   const me = useChat.getState().me;
   if (me && url) useChat.setState({ me: { ...me, avatarUrl: String(url) } });

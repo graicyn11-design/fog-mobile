@@ -23,6 +23,18 @@ interface KeepAliveModule {
   ringCall(title: string, text: string, conversationId: string, timeoutMs: number, inApp: boolean): boolean;
   stopRing(): boolean;
   addListener(event: "onCallAction", fn: (e: { action: string; conversationId: string }) => void): { remove(): void };
+  addListener(event: "onScreenShare", fn: (e: { state: string }) => void): { remove(): void };
+  /** Remembers whether the connection should come back by itself (after Android closes the app or a restart). */
+  setWanted(on: boolean): boolean;
+  /** Keeps JS timers running in the background (without starting the service). */
+  startTask(): boolean;
+  /** Asks to share the screen; resolves with where the call page reads the frames. */
+  startScreenShare(): Promise<{ url: string; width: number; height: number; fps: number }>;
+  stopScreenShare(): boolean;
+  isScreenSharing(): boolean;
+  /** Where call sound plays: "auto", "speaker", "earpiece", "bluetooth" or "wired". */
+  setAudioRoute(route: string): boolean;
+  audioRoutes(): string[];
 }
 
 const native = Platform.OS === "android" ? requireOptionalNativeModule<KeepAliveModule>("KeepAlive") : null;
@@ -81,6 +93,9 @@ export function setKeepAlive(on: boolean) {
   const s = useSettings.getState();
   on = on && s.notifications && s.stayConnected;
   wanted = on;
+  try {
+    native.setWanted(on);
+  } catch {}
   if (!on) {
     appStateSub?.remove();
     appStateSub = null;

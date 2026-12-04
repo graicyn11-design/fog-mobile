@@ -74,7 +74,9 @@ export class LiveBackend implements Backend {
     // Either a channel list, or a server object that contains one.
     const direct = listFrom(json, "channels");
     const list = direct.length ? direct : listFrom(json?.server ?? json?.data, "channels");
-    return list.map((c) => toChannel(c, serverId)).sort((a, b) => a.position - b.position || compareIds(a.id, b.id));
+    // Flackle sends categories in their own list next to the channels.
+    const cats = listFrom(json, "categories").map((c) => ({ ...toChannel(c, serverId), kind: "category" as const, parentId: undefined }));
+    return [...cats, ...list.map((c) => toChannel(c, serverId))].sort((a, b) => a.position - b.position || compareIds(a.id, b.id));
   }
 
   async listConversations() {

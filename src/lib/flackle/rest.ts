@@ -72,7 +72,7 @@ export class Rest {
       fetch(path.startsWith("http") ? path : this.origin + path, {
         ...init,
         credentials: "include",
-        headers: { ...this.headers(), ...(init.body ? { "Content-Type": "application/json" } : {}), ...(init.headers as any) },
+        headers: { ...this.headers(), ...(typeof init.body === "string" ? { "Content-Type": "application/json" } : {}), ...(init.headers as any) },
       });
     let res = await go();
     if (res.status === 401 && (await this.refresh())) res = await go();
@@ -131,6 +131,26 @@ export class Rest {
       form.append(field, { uri: file.uri, name: file.name, type: file.mimeType } as any);
       xhr.send(form);
     });
+  }
+
+  /** Multipart with several fields: files ({uri, name, mimeType}) and plain text values. */
+  async uploadForm(path: string, method: string, files: Record<string, { uri: string; name: string; mimeType: string }>, fields: Record<string, string> = {}): Promise<any> {
+    const send = async () => {
+      const form = new FormData();
+      for (const [k, f] of Object.entries(files)) form.append(k, { uri: f.uri, name: f.name, type: f.mimeType } as any);
+      for (const [k, v] of Object.entries(fields)) form.append(k, v);
+      const headers = { ...this.headers() } as Record<string, string>;
+      return fetch(this.origin + path, { method, body: form as any, credentials: "include", headers });
+    };
+    let res = await send();
+    if (res.status === 401 && (await this.refresh())) res = await send();
+    if (!res.ok) throw new HttpError(res.status, path, await res.text().catch(() => ""));
+    const text = await res.text().catch(() => "");
+    try {
+      return text ? JSON.parse(text) : null;
+    } catch {
+      return null;
+    }
   }
 
   private async loadResolved() {

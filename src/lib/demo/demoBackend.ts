@@ -33,7 +33,7 @@ const demoMembers: Member[] = [
 ];
 
 const servers: Server[] = [
-  { id: "2001", name: "Night Owls" },
+  { id: "2001", name: "Night Owls", ownerId: me.id },
   { id: "2002", name: "Pixel Garden" },
   { id: "2003", name: "Trail Club" },
   { id: "2004", name: "Lofi Lounge" },
@@ -47,6 +47,7 @@ const channels: Record<string, Channel[]> = {
     { id: "3003", serverId: "2001", name: "memes", kind: "text", position: 3, parentId: "3000" },
     { id: "3004", serverId: "2001", name: "Voice", kind: "category", position: 4 },
     { id: "3005", serverId: "2001", name: "hangout", kind: "voice", position: 5, parentId: "3004" },
+    { id: "3006", serverId: "2001", name: "server-stats", kind: "stats", position: 6, parentId: "3004" },
   ],
   "2002": [
     { id: "3101", serverId: "2002", name: "showcase", kind: "text", position: 1 },
@@ -83,6 +84,7 @@ const SCRIPT: Record<string, [number, string][]> = {
   "c:2001:3002": [
     [3, "do you think octopuses get bored"],
     [4, "they open jars for fun so probably yes"],
+    [3, "# octopus facts\n> they have **three** hearts\n> and *blue* blood\n- nine brains (sort of)\n- can taste with their arms\n1. jars\n2. escapes\n-# source: trust me\n```js\nconst arms = 8;\n```\nending: ||they dream|| and __change color__ — [read more](https://example.com/octopus)"],
   ],
   "c:2002:3101": [
     [2, "new pixel piece: a lighthouse in 32×32, took way too long on the waves"],

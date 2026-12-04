@@ -19,7 +19,8 @@ import { toast } from "../lib/toast";
 import { isSameDay } from "../lib/util/format";
 import { isPendingId } from "../lib/util/ids";
 import { useKeyboardInset } from "../lib/useKeyboardInset";
-import { useJump } from "../lib/nav";
+import { messageLink, useJump } from "../lib/nav";
+import { useFriends } from "../lib/social";
 import { setPinned } from "../lib/social";
 import { can, loadPerms, PERM, usePerms } from "../lib/extras";
 import { router } from "expo-router";
@@ -62,7 +63,7 @@ export function ChatView({ scope, title, startLabel, atScreenBottom = true }: { 
   const bgUrl = useFog((s) => String(s.options.background?.url ?? "").trim());
   const bgDim = useFog((s) => Number(s.options.background?.dim ?? 70));
   const [scrolledUp, setScrolledUp] = useState(false);
-  const list = useRef<FlatList<{ m: Message; flags: RowFlags }>>(null);
+  const list = useRef<FlatList<{ m: Message; flags: RowFlags; blocked?: boolean }>>(null);
   const root = useRef<HostInstance>(null);
   const keyboard = useKeyboardInset(root);
 
@@ -97,10 +98,21 @@ export function ChatView({ scope, title, startLabel, atScreenBottom = true }: { 
 
   // Newest first for the inverted list, with grouping flags worked out against the previous
   // message in time order.
+  // Messages from people you've blocked: hidden, collapsed (tap to show) or shown, as set in
+  // Privacy & safety.
+  const blockedIds = useFriends((s) => s.blocked);
+  const blockedMode = useSettings((s) => s.blockedMessages);
+  const [revealed, setRevealed] = useState<Record<string, boolean>>({});
   const rows = useMemo(() => {
-    const out: { m: Message; flags: RowFlags }[] = [];
+    const out: { m: Message; flags: RowFlags; blocked?: boolean }[] = [];
+    const blocked = new Set(blockedMode === "normal" ? [] : blockedIds.map((u) => u.id));
     for (let i = messages.length - 1; i >= 0; i--) {
       const m = messages[i];
+      if (blocked.has(m.author.id) && !revealed[m.id]) {
+        if (blockedMode === "hide") continue;
+        out.push({ m, flags: { groupStart: true, dayBreak: false, mentionsMe: false, highlight: false }, blocked: true });
+        continue;
+      }
       const prev = messages[i - 1];
       const dayBreak = !prev || !isSameDay(prev.createdAt, m.createdAt);
       const groupStart = dayBreak || !prev || prev.author.id !== m.author.id || m.createdAt - prev.createdAt > GROUP_GAP || !!m.replyTo || !!prev.kind;
@@ -111,7 +123,7 @@ export function ChatView({ scope, title, startLabel, atScreenBottom = true }: { 
       out.push({ m, flags: { groupStart, dayBreak, mentionsMe, highlight: m.id === flashId, nameColor: roleColorOf(people, m.author.id) } });
     }
     return out;
-  }, [messages, myName, me, flashId, people]);
+  }, [messages, myName, me, flashId, people, blockedIds, blockedMode, revealed]);
 
   // Tapping a reply's preview scrolls to the original message, loading older messages until it's
   // found, and lights it up for a moment.
@@ -194,6 +206,15 @@ export function ChatView({ scope, title, startLabel, atScreenBottom = true }: { 
     [haptics, me]
   );
 
+  // Like Flackle's "Mark as Unread": this chat counts as unread from this message on, until you
+  // open it again.
+  const markUnreadFrom = (m: Message) => {
+    const idx = messages.findIndex((x) => x.id === m.id);
+    const n = idx < 0 ? 1 : messages.length - idx;
+    useChat.setState((s) => ({ unread: { ...s.unread, [key]: Math.max(1, n) }, activeScope: s.activeScope === key ? null : s.activeScope }));
+    toast("Marked unread");
+  };
+
   const doDelete = (m: Message) => {
     const go = () => remove(scope, m);
     if (!confirmDelete || Platform.OS === "web") return go();
@@ -230,7 +251,23 @@ export function ChatView({ scope, title, startLabel, atScreenBottom = true }: { 
               .catch(() => toast(`Couldn't ${m.pinned ? "unpin" : "pin"} it. You may not have permission.`)),
         });
       if (!isPendingId(m.id)) actions.push({ label: "Forward", icon: "arrow-redo-outline", onPress: () => router.push({ pathname: "/forward", params: { message: m.id } }) });
+      if (!isPendingId(m.id)) actions.push({ label: "Mark unread", icon: "mail-unread-outline", onPress: () => markUnreadFrom(m) });
+      if (!isPendingId(m.id)) actions.push({ label: "Copy message link", icon: "link-outline", onPress: () => Clipboard.setStringAsync(messageLink(scope, m.id)).then(() => toast("Copied link")) });
       if (!isPendingId(m.id)) actions.push({ label: "Copy message ID", icon: "finger-print-outline", onPress: () => Clipboard.setStringAsync(m.id).then(() => toast("Copied ID")) });
+      if (!isPendingId(m.id) && !isMine(m))
+        actions.push({
+          label: "Report message",
+          icon: "flag-outline",
+          danger: true,
+          onPress: () =>
+            router.push({
+              pathname: "/report",
+              params:
+                scope.kind === "dm"
+                  ? { kind: "message", messageId: m.id, userId: m.author.id, conversationId: scope.conversationId }
+                  : { kind: "message", messageId: m.id, userId: m.author.id, serverId: scope.serverId, channelId: scope.channelId },
+            }),
+        });
       // Your own messages, or anyone's if you can manage messages here.
       if (isMine(m) || (scope.kind === "channel" && can(myPerms, PERM.MANAGE_MESSAGES))) actions.push({ label: "Delete", icon: "trash-outline", danger: true, onPress: () => doDelete(m) });
     }
@@ -279,7 +316,12 @@ export function ChatView({ scope, title, startLabel, atScreenBottom = true }: { 
             setTimeout(() => list.current?.scrollToIndex({ index: info.index, viewPosition: 0.5, animated: true }), 120);
           }}
           keyExtractor={(r) => r.m.id}
-          renderItem={({ item }) => (
+          renderItem={({ item }) =>
+            item.blocked ? (
+              <Pressable onPress={() => setRevealed((r) => ({ ...r, [item.m.id]: true }))} accessibilityRole="button" style={{ marginHorizontal: t.s(16), marginVertical: t.s(4), paddingVertical: t.s(6) }}>
+                <Text style={{ color: t.c.textFaint, fontSize: t.f(13), fontStyle: "italic" }}>Blocked message · tap to show</Text>
+              </Pressable>
+            ) : (
             <MessageRow
               m={item.m}
               flags={item.flags}
@@ -294,7 +336,8 @@ export function ChatView({ scope, title, startLabel, atScreenBottom = true }: { 
               onPressAuthor={onPressAuthor}
               onDoubleTap={doubleTapOn ? onDoubleTap : undefined}
             />
-          )}
+            )
+          }
           onScroll={jumpButtonOn ? (e) => setScrolledUp(e.nativeEvent.contentOffset.y > 600) : undefined}
           scrollEventThrottle={jumpButtonOn ? 120 : undefined}
           onEndReached={() => loadOlder(key)}
@@ -389,7 +432,7 @@ export function ChatView({ scope, title, startLabel, atScreenBottom = true }: { 
           ) : null
         }
       />
-      <EmojiPicker visible={!!pickerFor} onClose={() => setPickerFor(null)} onPick={(e) => pickerFor && onToggleReaction(pickerFor, e)} />
+      <EmojiPicker custom visible={!!pickerFor} onClose={() => setPickerFor(null)} onPick={(e) => pickerFor && onToggleReaction(pickerFor, e)} />
     </View>
   );
 }

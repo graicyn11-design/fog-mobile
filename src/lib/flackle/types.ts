@@ -54,6 +54,8 @@ export interface Server {
   id: Id;
   name: string;
   iconUrl?: string;
+  /** Who owns it (owners can delete it or hand it over). */
+  ownerId?: Id;
 }
 
 /** A folder in the server list, as arranged on Flackle. */
@@ -74,7 +76,7 @@ export interface ServerLayout {
   placement: Record<Id, { folderId?: Id; position: number; notificationLevel?: string; mutedUntil?: number }>;
 }
 
-export type ChannelKind = "text" | "voice" | "category" | "other";
+export type ChannelKind = "text" | "voice" | "category" | "stats" | "other";
 
 export interface Channel {
   id: Id;

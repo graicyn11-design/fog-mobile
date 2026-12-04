@@ -10,6 +10,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import com.facebook.react.HeadlessJsTaskService
 
 /**
  * A foreground service with a quiet "Connected" notification. While it runs, Android keeps the
@@ -20,6 +21,8 @@ class KeepAliveService : Service() {
   companion object {
     const val EXTRA_TITLE = "title"
     const val EXTRA_TEXT = "text"
+    /** Started by the system or after a restart: start Flackle's JavaScript too. */
+    const val EXTRA_BOOT = "boot"
     const val CHANNEL_ID = "connection"
     const val NOTIFICATION_ID = 4711
 
@@ -33,15 +36,40 @@ class KeepAliveService : Service() {
     val title = intent?.getStringExtra(EXTRA_TITLE) ?: "Flackle"
     val text = intent?.getStringExtra(EXTRA_TEXT) ?: "Connected"
     val notification = buildNotification(title, text)
-    if (Build.VERSION.SDK_INT >= 34) {
-      startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING)
-    } else {
-      startForeground(NOTIFICATION_ID, notification)
+    try {
+      if (Build.VERSION.SDK_INT >= 34) {
+        startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING)
+      } else {
+        startForeground(NOTIFICATION_ID, notification)
+      }
+    } catch (e: Exception) {
+      // Android didn't allow it right now (some restarts in the background): the app starts it
+      // again when it's opened.
+      stopSelf()
+      return START_NOT_STICKY
     }
     running = true
-    // If Android ever kills the app anyway, don't come back as an empty notification: the app
-    // starts it again when it's opened.
-    return START_NOT_STICKY
+    // Started without the app (Android restarted the service after closing the app, or the phone
+    // restarted): start Flackle's JavaScript so the live connection comes back.
+    val fromSystem = intent == null || intent.getBooleanExtra(EXTRA_BOOT, false)
+    if (fromSystem) {
+      if (!KeepAlivePrefs.wanted(this)) {
+        stopSelf()
+        return START_NOT_STICKY
+      }
+      try {
+        HeadlessJsTaskService.acquireWakeLockNow(this)
+        startService(Intent(this, FlackleBootService::class.java))
+      } catch (e: Exception) {
+      }
+    }
+    // If Android closes the app anyway, it brings this service back (and with it the connection).
+    return if (KeepAlivePrefs.wanted(this)) START_STICKY else START_NOT_STICKY
+  }
+
+  override fun onTaskRemoved(rootIntent: Intent?) {
+    // Swiped away from recent apps: keep running so messages still notify.
+    super.onTaskRemoved(rootIntent)
   }
 
   override fun onDestroy() {

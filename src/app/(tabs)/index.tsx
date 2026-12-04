@@ -24,6 +24,7 @@ export default function ServersTab() {
 
   const onOpen = (c: Channel) => {
     if (c.kind === "voice") router.push({ pathname: "/voice/[serverId]/[channelId]", params: { serverId: c.serverId, channelId: c.id } });
+    else if (c.kind === "stats") router.push({ pathname: "/stats/[serverId]/[channelId]", params: { serverId: c.serverId, channelId: c.id } });
     else if (t.wide) setOpen(c);
     else router.push({ pathname: "/channel/[serverId]/[channelId]", params: { serverId: c.serverId, channelId: c.id } });
   };

@@ -9,6 +9,8 @@ import { toUser } from "./flackle/normalize";
 import type { Channel, Conversation, Frame, Server } from "./flackle/types";
 import { tapFrames, useChat } from "./store";
 import { voiceCall } from "./voiceBridge";
+import { keepAliveNative } from "./keepAlive";
+import { useSettings } from "./settings";
 import { toast } from "./toast";
 
 export type VoiceStatus = "idle" | "joining" | "connected" | "failed" | "leaving";
@@ -35,6 +37,7 @@ const REASONS: Record<string, string> = {
   "rtc-timeout": "The call didn't connect. Check your connection and try again.",
   "rtc-failed": "The call connection failed. Try again.",
   mic: "Flackle can't use the microphone. Turn it on in your phone's Settings.",
+  screen: "Couldn't share your screen. You may not have permission to share video in this channel.",
 };
 
 export interface IncomingCall {
@@ -85,6 +88,17 @@ interface VoiceStore {
   toggleCamera(): Promise<void>;
   /** Shows Flackle's own call page with cameras and screen shares; watches a screen share if given. */
   watchVideo(userId?: string): void;
+  /** You're sharing your screen (Android). */
+  sharing: boolean;
+  toggleScreenShare(): void;
+  /** Push to talk: true while the talk button is held. */
+  talking: boolean;
+  setTalking(on: boolean): void;
+  /** Microphones the call page can use (loaded with loadMics). */
+  mics: { id: string; label: string }[];
+  loadMics(): void;
+  /** Sends the voice settings (echo, noise, gain, push to talk, mic, speaker) to the call. */
+  applyOptions(): void;
   setShowPage(v: boolean): void;
   retry(): void;
   onBridge(type: string, data: any): void;
@@ -114,7 +128,34 @@ const voiceUser = (x: any): VoiceParticipant | null => {
 
 export const useVoice = create<VoiceStore>()((set, get) => {
   let seq = 0;
-  const run = (js: string) => set({ command: { seq: ++seq, js } });
+  // Several commands in a row run together (the web view runs one script per update).
+  let buffer = "";
+  const run = (js: string) => {
+    const first = !buffer;
+    buffer += js;
+    if (first)
+      setTimeout(() => {
+        const all = buffer;
+        buffer = "";
+        set({ command: { seq: ++seq, js: all } });
+      }, 0);
+  };
+
+  const options = () => {
+    const v = useSettings.getState();
+    return { echo: v.voiceEchoCancellation, noise: v.voiceNoiseSuppression, agc: v.voiceAutoGain, ptt: v.voiceInputMode === "ptt", deviceId: v.voiceInputDevice || "" };
+  };
+  const applyRoute = () => {
+    try {
+      keepAliveNative?.setAudioRoute(useSettings.getState().voiceOutput);
+    } catch {}
+  };
+  const stopSharing = () => {
+    try {
+      if (keepAliveNative?.isScreenSharing()) keepAliveNative.stopScreenShare();
+    } catch {}
+    if (get().sharing) set({ sharing: false });
+  };
 
   const joinArgs = () => {
     const s = get();
@@ -190,6 +231,9 @@ export const useVoice = create<VoiceStore>()((set, get) => {
     pageUrl: ORIGIN + "/app",
     incoming: null,
     camera: false,
+    sharing: false,
+    talking: false,
+    mics: [],
     session: 0,
     muted: false,
     deafened: false,
@@ -250,7 +294,11 @@ export const useVoice = create<VoiceStore>()((set, get) => {
         return;
       }
       set({ status: "leaving" });
+      stopSharing();
       run(voiceCall("leave"));
+      try {
+        keepAliveNative?.setAudioRoute("auto");
+      } catch {}
       setTimeout(() => {
         if (get().status === "leaving") set({ status: "idle", startedAt: undefined, showPage: false });
       }, 1500);
@@ -270,6 +318,36 @@ export const useVoice = create<VoiceStore>()((set, get) => {
       }
       set({ camera: on });
       if (!get().demo) run(voiceCall("setCamera", on));
+    },
+
+    toggleScreenShare() {
+      const s = get();
+      if (s.demo) {
+        set({ sharing: !s.sharing });
+        return toast(s.sharing ? "Stopped sharing" : "Sharing your screen (demo)");
+      }
+      if (Platform.OS !== "android" || !keepAliveNative) return toast("Screen sharing from a phone works on Android.");
+      if (s.sharing) {
+        run(voiceCall("shareScreen", false));
+        stopSharing();
+      } else run(voiceCall("shareScreen", true));
+    },
+
+    setTalking(on) {
+      if (get().talking === on) return;
+      set({ talking: on });
+      if (!get().demo) run(voiceCall("ptt", on));
+    },
+
+    loadMics() {
+      if (get().demo) return set({ mics: [{ id: "default", label: "Phone microphone" }, { id: "bt", label: "Headset" }] });
+      run(voiceCall("devices"));
+    },
+
+    applyOptions() {
+      if (get().status === "idle" || get().demo) return;
+      run(voiceCall("setOptions", options()));
+      applyRoute();
     },
 
     watchVideo(userId) {
@@ -305,12 +383,39 @@ export const useVoice = create<VoiceStore>()((set, get) => {
           // Fresh page (also after the system reloaded it): (re)join with what we know. Only the
           // first join of a new DM call rings.
           if (s.status === "joining" || s.status === "connected") {
+            // Voice settings first, so the microphone starts the way you set it up.
+            run(voiceCall("setOptions", options()));
             run(voiceCall("join", { ...joinArgs(), ring: s.ring && s.status === "joining" && !s.startedAt }));
             if (s.ring) set({ ring: false });
           }
           return;
+        case "screen-request":
+          // Flackle's page asked for the screen: Android asks you, then capture starts.
+          if (!keepAliveNative) {
+            run(voiceCall("screenFailed"));
+            return;
+          }
+          keepAliveNative
+            .startScreenShare()
+            .then((info) => {
+              set({ sharing: true });
+              run(voiceCall("screenReady", info));
+            })
+            .catch(() => {
+              run(voiceCall("screenFailed"));
+              set({ sharing: false });
+            });
+          return;
+        case "screen-stopped":
+          stopSharing();
+          return;
+        case "devices":
+          set({ mics: Array.isArray(data?.inputs) ? data.inputs.map((d: any) => ({ id: String(d.id), label: String(d.label || "Microphone") })) : [] });
+          return;
         case "state":
           if (data.state === "connected") {
+            run(voiceCall("setOptions", options()));
+            applyRoute();
             if (s.showPage) run(voiceCall("setVisible", false));
             set({ status: "connected", error: undefined, startedAt: s.startedAt ?? Date.now(), showPage: false });
           }
@@ -329,6 +434,11 @@ export const useVoice = create<VoiceStore>()((set, get) => {
           return;
         }
         case "error":
+          if (data.reason === "screen") {
+            stopSharing();
+            return void toast(REASONS.screen);
+          }
+          if (data.reason === "camera") return void toast("Couldn't turn on your camera.");
           if (s.status === "connected" && data.reason !== "rtc-failed") return;
           set({ status: "failed", error: REASONS[data.reason] ?? "Couldn't join the call." });
           return;
@@ -426,3 +536,10 @@ export function callParticipants(s: VoiceStore, meId?: string, meName?: string):
   const list = Object.values(map);
   return list.sort((a, b) => (a.id === meId ? -1 : b.id === meId ? 1 : a.name.localeCompare(b.name)));
 }
+
+// Sharing stopped from Android's notification (or the system): the page notices by itself.
+try {
+  keepAliveNative?.addListener("onScreenShare", (e) => {
+    if (e?.state === "stopped") useVoice.setState({ sharing: false });
+  });
+} catch {}

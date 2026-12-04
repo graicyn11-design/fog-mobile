@@ -11,6 +11,7 @@ import { useAuth } from "../../lib/auth";
 import { PLUGINS, useFog } from "../../lib/fog";
 import { setBackgroundCheck } from "../../lib/backgroundCheck";
 import { keepAliveSupported, setKeepAlive } from "../../lib/keepAlive";
+import { iosKeepAliveSupported, setIosKeepAlive } from "../../lib/iosKeepAlive";
 import { useSettings, type Settings } from "../../lib/settings";
 import { useChat } from "../../lib/store";
 import { fogThemes } from "../../lib/theme/fogThemes";
@@ -190,6 +191,7 @@ export default function YouTab() {
   const setSetting = useSettings((s) => s.set);
   const setupNotifications = useAuth((s) => s.setupNotifications);
   const stayConnected = useSettings((s) => s.stayConnected);
+  const iosStayConnected = useSettings((s) => s.iosStayConnected);
 
   // Switching notifications on asks for permission and starts the background check.
   useEffect(() => {
@@ -198,8 +200,9 @@ export default function YouTab() {
     else {
       setBackgroundCheck(false);
       setKeepAlive(false);
+      setIosKeepAlive(false);
     }
-  }, [notificationsOn, stayConnected, setupNotifications]);
+  }, [notificationsOn, stayConnected, iosStayConnected, setupNotifications]);
 
   const leave = () => {
     const go = () => signOut().then(() => router.replace("/welcome"));
@@ -251,10 +254,20 @@ export default function YouTab() {
             right={<PresenceDot presence={myStatus === "invisible" ? "offline" : myStatus} size={t.s(18)} ring={t.c.surface} />}
           />
           <Row icon="create-outline" label="Edit profile" note="Picture, display name, custom status and about me" onPress={() => router.push("/edit-profile")} />
+          <Row icon="albums-outline" label="Profile cards" note="Banner, card colors, and the cards on your profile" onPress={() => router.push("/profile-cards")} />
           <Row icon="people-outline" label="Friends" onPress={() => router.push("/friends")} />
           <Row icon="bookmark-outline" label="Saved media" onPress={() => router.push("/saved")} />
           <Row icon="gift-outline" label="Gifts" onPress={() => router.push("/gifts")} />
           <Row icon="rocket-outline" label="Lifts" note="Boost your favorite servers" onPress={() => router.push("/lifts")} />
+          <Row icon="add-circle-outline" label="Create a server" onPress={() => router.push("/create-server")} />
+        </Section>
+
+        <Section title="Settings">
+          <Row icon="shield-checkmark-outline" label="Privacy & safety" note="Activity sharing, blocked people" onPress={() => router.push("/privacy")} />
+          <Row icon="mic-outline" label="Voice" note="Push to talk, noise suppression, microphone and speaker" onPress={() => router.push("/voice-settings")} />
+          <Row icon="happy-outline" label="Emoji" note="Packs and favorites" onPress={() => router.push("/emoji-packs")} />
+          <Row icon="film-outline" label="GIF folders" onPress={() => router.push("/gif-folders")} />
+          <Row icon="person-circle-outline" label="Account" note="Standing, your data, membership, deleting your account" onPress={() => router.push("/account")} />
         </Section>
         <Sheet
           visible={statusOpen}
@@ -296,6 +309,14 @@ export default function YouTab() {
               />
               <Toggle k="notifyPreview" icon="text-outline" label="Show message text" note="Off: notifications only say 'New message'." />
               <Toggle k="inAppBanners" icon="albums-outline" label="Banners while using the app" />
+              {iosKeepAliveSupported && mode === "live" ? (
+                <Toggle
+                  k="iosStayConnected"
+                  icon="flash-outline"
+                  label="Stay connected in the background"
+                  note="Messages and calls notify right away even when you're in another app, by keeping Flackle running with a silent sound. Uses more battery. Off: you see new messages when you open the app."
+                />
+              ) : null}
               {keepAliveSupported && mode === "live" ? (
                 <Toggle
                   k="stayConnected"

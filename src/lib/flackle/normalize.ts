@@ -94,6 +94,7 @@ export function toServer(s: J): Server {
     id: String(first(s.id, s.server_id, s.guild_id)),
     name: first(str(s.name), str(s.title), "Server")!,
     iconUrl: first(str(s.icon_url), str(s.iconUrl), str(s.icon), str(s.image)),
+    ownerId: s.owner_id != null ? String(s.owner_id) : undefined,
   };
 }
 
@@ -102,6 +103,7 @@ function channelKind(t: unknown): ChannelKind {
   if (v === "0" || v.includes("text") || v === "chat") return "text";
   if (v === "2" || v.includes("voice") || v.includes("audio")) return "voice";
   if (v === "4" || v.includes("categ")) return "category";
+  if (v.includes("stat") || v.includes("analytic")) return "stats";
   return "other";
 }
 

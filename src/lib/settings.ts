@@ -23,6 +23,21 @@ export interface Settings {
   inAppBanners: boolean;
   /** Android: keep the connection open in the background for instant notifications. */
   stayConnected: boolean;
+  /** iPhone: keep the app running in the background (with a silent audio session). */
+  iosStayConnected: boolean;
+  /** Messages from people you've blocked (Flackle's "Blocked message visibility"). */
+  blockedMessages: "hide" | "collapsed" | "normal";
+  /** Warn when a group DM has someone you've blocked in it. */
+  groupDmBlockedWarnings: boolean;
+  /** Voice: talk whenever you speak, or only while holding the talk button. */
+  voiceInputMode: "voice" | "ptt";
+  voiceNoiseSuppression: boolean;
+  voiceEchoCancellation: boolean;
+  voiceAutoGain: boolean;
+  /** Microphone to use in calls (a device id from the call page), or "" for the default. */
+  voiceInputDevice: string;
+  /** Where call sound plays: chosen automatically, the loudspeaker, the earpiece or Bluetooth. */
+  voiceOutput: "auto" | "speaker" | "earpiece" | "bluetooth";
 }
 
 export const defaultSettings: Settings = {
@@ -41,6 +56,15 @@ export const defaultSettings: Settings = {
   notifyPreview: true,
   inAppBanners: true,
   stayConnected: true,
+  iosStayConnected: false,
+  blockedMessages: "collapsed",
+  groupDmBlockedWarnings: true,
+  voiceInputMode: "voice",
+  voiceNoiseSuppression: true,
+  voiceEchoCancellation: true,
+  voiceAutoGain: true,
+  voiceInputDevice: "",
+  voiceOutput: "auto",
 };
 
 interface SettingsStore extends Settings {
