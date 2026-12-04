@@ -1,9 +1,10 @@
 // Server rail, channel list and DM list.
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Alert, FlatList, Platform, Pressable, RefreshControl, ScrollView, SectionList, Text, TextInput, View } from "react-native";
 
+import { router } from "expo-router";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
@@ -15,10 +16,12 @@ import { useTheme } from "../lib/theme/useTheme";
 import { shortStamp } from "../lib/util/format";
 import { useVoice } from "../lib/voice";
 import { usePeople } from "../lib/members";
-import { createInvite, leaveGroup, markServerRead, setDmMuted, setServerLevel, setServerMuted } from "../lib/social";
+import { createInvite, leaveGroup, markChannelRead, markServerRead, setDmMuted, setServerLevel, setServerMuted } from "../lib/social";
 import * as Clipboard from "expo-clipboard";
 import { Share } from "react-native";
 import { Sheet, type SheetAction } from "./Sheet";
+import { ChannelEditor, ChannelMenu } from "./ChannelMenu";
+import { can, leaveServer, loadChannelSettings, loadPerms, PERM, useChannelPrefs, usePerms } from "../lib/extras";
 import { toast } from "../lib/toast";
 import { Avatar, Badge, Button, EmptyState, Icon, Loading, PresenceAvatar, type IconName } from "./ui";
 
@@ -89,6 +92,10 @@ export function ServerRail() {
   const [menuFor, setMenuFor] = useState<Server | null>(null);
   const [menuPage, setMenuPage] = useState<"main" | "mute" | "notify">("main");
   const prefs = useChat((s) => (menuFor ? s.serverPrefs[menuFor.id] : undefined));
+  const menuPerms = usePerms((s) => (menuFor ? s.bySrv[menuFor.id] : undefined));
+  useEffect(() => {
+    if (menuFor) void loadPerms(menuFor.id);
+  }, [menuFor]);
   const mutedNow = !!prefs?.mutedUntil && prefs.mutedUntil > Date.now();
   const closeMenu = () => {
     setMenuFor(null);
@@ -129,7 +136,22 @@ export function ServerRail() {
                   .then((link) => Share.share({ message: link }).catch(() => Clipboard.setStringAsync(link).then(() => toast("Invite link copied"))))
                   .catch(() => toast("Couldn't make an invite. You may not have permission.")),
             },
+            { label: "Lift this server", icon: "rocket-outline", onPress: () => router.push({ pathname: "/lifts", params: { server: menuFor.id } }) },
+            ...(can(menuPerms, PERM.BAN) ? [{ label: "Bans", icon: "hammer-outline" as IconName, onPress: () => router.push({ pathname: "/bans/[serverId]", params: { serverId: menuFor.id } }) }] : []),
             { label: "Copy server ID", icon: "finger-print-outline", onPress: () => Clipboard.setStringAsync(menuFor.id).then(() => toast("Copied server ID")) },
+            {
+              label: "Leave server",
+              icon: "exit-outline",
+              danger: true,
+              onPress: () => {
+                const go = () => leaveServer(menuFor.id).then(() => toast(`Left ${menuFor.name}`)).catch(() => toast("Couldn't leave the server. Owners have to transfer it first."));
+                if (Platform.OS === "web") return void go();
+                Alert.alert(`Leave ${menuFor.name}?`, "You won't be able to rejoin unless you're invited again.", [
+                  { text: "Cancel", style: "cancel" },
+                  { text: "Leave", style: "destructive", onPress: () => void go() },
+                ]);
+              },
+            },
           ];
 
   return (
@@ -223,6 +245,15 @@ export function ChannelList({ onOpen, activeChannelId }: { onOpen: (c: Channel) 
   const serversError = useChat((s) => s.serversError);
   const loadServers = useChat((s) => s.loadServers);
   const voiceStates = useVoice((s) => s.channelStates);
+  const [menuFor, setMenuFor] = useState<Channel | null>(null);
+  const [creating, setCreating] = useState(false);
+  const chanPrefs = useChannelPrefs((s) => s.byKey);
+  const perms = usePerms((s) => (serverId ? s.bySrv[serverId] : undefined));
+  useEffect(() => {
+    if (!serverId) return;
+    void loadChannelSettings(serverId);
+    void loadPerms(serverId);
+  }, [serverId]);
   const myCall = useVoice((s) => (s.status !== "idle" ? s.channelId : undefined));
 
   const sections = useMemo(() => {
@@ -252,10 +283,19 @@ export function ChannelList({ onOpen, activeChannelId }: { onOpen: (c: Channel) 
   return (
     <View style={{ flex: 1, backgroundColor: t.c.surface }}>
       <View style={{ paddingHorizontal: t.s(16), paddingTop: t.s(16), paddingBottom: t.s(10), borderBottomWidth: 1, borderBottomColor: t.c.border }}>
-        <Text style={{ color: t.c.text, fontSize: t.f(20), fontWeight: "800" }} numberOfLines={1}>
-          {server?.name}
-        </Text>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: t.s(10) }}>
+          <Text style={{ flex: 1, color: t.c.text, fontSize: t.f(20), fontWeight: "800" }} numberOfLines={1}>
+            {server?.name}
+          </Text>
+          {can(perms, PERM.MANAGE_CHANNELS) ? (
+            <Pressable onPress={() => setCreating(true)} hitSlop={8} accessibilityRole="button" accessibilityLabel="Create channel">
+              <Icon name="add-circle-outline" size={24} color={t.c.textMuted} />
+            </Pressable>
+          ) : null}
+        </View>
       </View>
+      <ChannelMenu channel={menuFor} onClose={() => setMenuFor(null)} />
+      <ChannelEditor visible={creating} serverId={serverId} onClose={() => setCreating(false)} />
       {status === "error" ? (
         <EmptyState icon="alert-circle-outline" title="Couldn't load channels">
           <Button title="Try again" icon="refresh" onPress={() => load(serverId, true)} />
@@ -282,13 +322,17 @@ export function ChannelList({ onOpen, activeChannelId }: { onOpen: (c: Channel) 
             const active = item.id === activeChannelId;
             const voice = item.kind === "voice";
             const inCall = voice ? Object.values(voiceStates[item.id] ?? {}) : [];
+            const chanMuted = (chanPrefs[`c:${item.serverId}:${item.id}`]?.mutedUntil ?? 0) > Date.now();
             return (
               <View>
               <Pressable
                 onPress={() => onOpen(item)}
+                onLongPress={() => setMenuFor(item)}
+                delayLongPress={350}
                 style={({ pressed }) => ({
                   flexDirection: "row", alignItems: "center", gap: t.s(10), marginHorizontal: t.s(8), paddingHorizontal: t.s(10),
                   minHeight: t.s(44), borderRadius: t.s(10), backgroundColor: active ? t.c.surfaceAlt : pressed ? t.c.surfaceAlt : "transparent",
+                  opacity: chanMuted && !active ? 0.45 : 1,
                 })}
                 accessibilityRole="button"
                 accessibilityLabel={`${voice ? "Voice channel" : "Channel"} ${item.name}${pings ? `, ${pings} ${pings === 1 ? "mention" : "mentions"}` : n ? ", unread" : ""}`}

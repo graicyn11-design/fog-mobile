@@ -252,6 +252,9 @@ export default function YouTab() {
           />
           <Row icon="create-outline" label="Edit profile" note="Picture, display name, custom status and about me" onPress={() => router.push("/edit-profile")} />
           <Row icon="people-outline" label="Friends" onPress={() => router.push("/friends")} />
+          <Row icon="bookmark-outline" label="Saved media" onPress={() => router.push("/saved")} />
+          <Row icon="gift-outline" label="Gifts" onPress={() => router.push("/gifts")} />
+          <Row icon="rocket-outline" label="Lifts" note="Boost your favorite servers" onPress={() => router.push("/lifts")} />
         </Section>
         <Sheet
           visible={statusOpen}

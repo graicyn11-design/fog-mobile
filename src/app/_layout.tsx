@@ -86,6 +86,11 @@ export default function RootLayout() {
         <Stack.Screen name="search" options={{ title: "Search" }} />
         <Stack.Screen name="friends" options={{ title: "Friends" }} />
         <Stack.Screen name="edit-profile" options={{ title: "Edit profile", presentation: "modal" }} />
+        <Stack.Screen name="saved" options={{ title: "Saved media" }} />
+        <Stack.Screen name="forward" options={{ title: "Forward", presentation: "modal" }} />
+        <Stack.Screen name="gifts" options={{ title: "Gifts" }} />
+        <Stack.Screen name="lifts" options={{ title: "Lifts" }} />
+        <Stack.Screen name="bans/[serverId]" options={{ title: "Bans" }} />
         <Stack.Screen name="diagnostics" options={{ title: "Diagnostics" }} />
         <Stack.Screen name="teach" options={{ title: "Set up features", presentation: "modal" }} />
         <Stack.Screen name="voice/[serverId]/[channelId]" options={{ title: "Voice" }} />

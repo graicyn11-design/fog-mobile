@@ -89,7 +89,8 @@ export default function VoiceScreen() {
           <>
             <CallButton icon={v.muted ? "mic-off" : "mic"} label={v.muted ? "Unmute" : "Mute"} active={v.muted} onPress={v.toggleMute} />
             <CallButton icon={v.deafened ? "volume-mute" : "headset"} label={v.deafened ? "Undeafen" : "Deafen"} active={v.deafened} onPress={v.toggleDeafen} />
-            {!v.demo ? <CallButton icon="globe-outline" label="Page" onPress={() => v.setShowPage(true)} /> : null}
+            <CallButton icon={v.camera ? "videocam" : "videocam-outline"} label={v.camera ? "Camera on" : "Camera"} active={v.camera} onPress={() => void v.toggleCamera()} />
+            {!v.demo ? <CallButton icon="tv-outline" label="Video" onPress={() => v.watchVideo()} /> : null}
             <CallButton icon="call" label="Leave" danger onPress={v.leave} />
           </>
         ) : (

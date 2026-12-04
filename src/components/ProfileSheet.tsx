@@ -10,7 +10,9 @@ import { create } from "zustand";
 
 import type { Id, User } from "../lib/flackle/types";
 import { pluginOn } from "../lib/fog";
-import { fetchProfileCard, PRESENCE_LABEL, roleColorOf, rolesOf, usePeople } from "../lib/members";
+import { appName, fetchProfileCard, PRESENCE_LABEL, roleColorOf, rolesOf, usePeople } from "../lib/members";
+import { banMember, can, kickMember, loadBento, loadPerms, PERM, setMemberRoles, setNickname, timeoutMember, usePerms, type BentoCard } from "../lib/extras";
+import { Alert, Linking, Platform, TextInput } from "react-native";
 import { useFriends } from "../lib/social";
 import { useChat } from "../lib/store";
 import { useTheme } from "../lib/theme/useTheme";
@@ -39,6 +41,49 @@ const dateOf = (t?: number) => {
   const d = new Date(t);
   return `${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
 };
+
+function confirmThen(title: string, body: string, ok: string, run: () => void) {
+  if (Platform.OS === "web") return run();
+  Alert.alert(title, body, [{ text: "Cancel", style: "cancel" }, { text: ok, style: "destructive", onPress: run }]);
+}
+
+/** One card from someone's Flackle profile layout (about me, links, music, games, local time…). */
+function BentoView({ c }: { c: BentoCard }) {
+  const t = useTheme();
+  const label =
+    c.title ??
+    ({ aboutme: "About me", text: "About", link: "Link", image: "", music: "Music", game: "Games", time: "Local time", weather: "Weather", social: "Links", header: "" } as Record<string, string>)[c.type] ??
+    "";
+  const time = c.timezone
+    ? (() => {
+        try {
+          return new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit", timeZone: c.timezone });
+        } catch {
+          return null;
+        }
+      })()
+    : null;
+  return (
+    <View style={{ gap: t.s(6) }}>
+      {label ? <Text style={{ color: t.c.textFaint, fontSize: t.f(12), fontWeight: "800", letterSpacing: 0.4 }}>{label.toUpperCase()}</Text> : null}
+      {c.imageUrl ? <Image source={{ uri: c.imageUrl }} style={{ width: "100%", height: t.s(160), borderRadius: t.s(12), backgroundColor: t.c.surfaceAlt }} contentFit="cover" /> : null}
+      {c.text ? <Text style={{ color: t.c.text, fontSize: t.f(14.5), lineHeight: t.f(20) }} selectable>{c.text}</Text> : null}
+      {time ? <Text style={{ color: t.c.text, fontSize: t.f(15) }}>{time} <Text style={{ color: t.c.textFaint, fontSize: t.f(12) }}>({c.timezone})</Text></Text> : null}
+      {c.location && !time ? <Text style={{ color: t.c.text, fontSize: t.f(14.5) }}>{c.location}</Text> : null}
+      {c.games?.length ? <Text style={{ color: t.c.text, fontSize: t.f(14.5) }}>{c.games.join(" · ")}</Text> : null}
+      {c.url ? (
+        <Text style={{ color: t.c.accent, fontSize: t.f(14.5), textDecorationLine: "underline" }} onPress={() => Linking.openURL(c.url!).catch(() => {})} numberOfLines={1}>
+          {c.url.replace(/^https?:\/\//, "")}
+        </Text>
+      ) : null}
+      {c.links?.map((l) => (
+        <Text key={l.url} style={{ color: t.c.accent, fontSize: t.f(14.5) }} onPress={() => Linking.openURL(l.url).catch(() => {})} numberOfLines={1}>
+          {l.label || l.url}
+        </Text>
+      ))}
+    </View>
+  );
+}
 
 function SmallAction({ icon, label, onPress, danger }: { icon: React.ComponentProps<typeof Icon>["name"]; label: string; onPress: () => void; danger?: boolean }) {
   const t = useTheme();
@@ -69,6 +114,18 @@ export function ProfileSheet() {
   const conversations = useChat((s) => s.conversations);
   const [busy, setBusy] = useState<"" | "message" | "call">("");
   const friends = useFriends();
+  const activity = usePeople((s) => s.activities[uid]);
+  const perms = usePerms((s) => (sid ? s.bySrv[sid] : undefined));
+  const [cards, setCards] = useState<BentoCard[]>([]);
+  const [modPage, setModPage] = useState<"" | "roles" | "nick" | "timeout">("");
+  const [nick, setNick] = useState("");
+  useEffect(() => {
+    setCards([]);
+    setModPage("");
+    if (!target) return;
+    void loadBento(target.userId).then(setCards).catch(() => {});
+    if (target.serverId) void loadPerms(target.serverId);
+  }, [target]);
 
   useEffect(() => {
     if (!target) return;
@@ -196,7 +253,30 @@ export function ProfileSheet() {
               </View>
             ) : null}
 
-            {user.bio ? (
+            {activity ? (
+              <Row label={activity.playing ? `Listening to ${appName(activity.app)}` : `Paused on ${appName(activity.app)}`}>
+                <View style={{ flexDirection: "row", gap: t.s(12), alignItems: "center", padding: t.s(10), borderRadius: t.s(12), backgroundColor: t.c.surfaceAlt }}>
+                  {activity.artUrl ? (
+                    <Image source={{ uri: activity.artUrl }} style={{ width: t.s(56), height: t.s(56), borderRadius: t.s(8), backgroundColor: t.c.bg }} contentFit="cover" />
+                  ) : (
+                    <View style={{ width: t.s(56), height: t.s(56), borderRadius: t.s(8), backgroundColor: t.c.bg, alignItems: "center", justifyContent: "center" }}>
+                      <Icon name="musical-notes" size={24} color={t.c.success} />
+                    </View>
+                  )}
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={{ color: t.c.text, fontSize: t.f(15), fontWeight: "700" }} numberOfLines={1}>{activity.title}</Text>
+                    {activity.artist ? <Text style={{ color: t.c.textMuted, fontSize: t.f(13) }} numberOfLines={1}>by {activity.artist}</Text> : null}
+                    {activity.album ? <Text style={{ color: t.c.textFaint, fontSize: t.f(12) }} numberOfLines={1}>on {activity.album}</Text> : null}
+                  </View>
+                </View>
+              </Row>
+            ) : null}
+
+            {cards.map((c, i) => (
+              <BentoView key={i} c={c} />
+            ))}
+
+            {user.bio && !cards.some((c) => c.type === "aboutme") ? (
               <Row label="About me">
                 <Text style={{ color: t.c.text, fontSize: t.f(14.5), lineHeight: t.f(20) }} selectable>{user.bio}</Text>
               </Row>
@@ -212,6 +292,69 @@ export function ProfileSheet() {
                     </View>
                   ))}
                 </View>
+              </Row>
+            ) : null}
+
+            {sid && !isMe && (can(perms, PERM.MANAGE_ROLES) || can(perms, PERM.MANAGE_NICKNAMES) || can(perms, PERM.TIMEOUT) || can(perms, PERM.KICK) || can(perms, PERM.BAN)) ? (
+              <Row label="Moderation">
+                {modPage === "roles" && sp ? (
+                  <View style={{ gap: t.s(6) }}>
+                    {Object.values(sp.roles)
+                      .filter((r) => !r.everyone)
+                      .sort((a, b) => b.position - a.position)
+                      .map((r) => {
+                        const on = !!member?.roleIds.includes(r.id);
+                        return (
+                          <Pressable
+                            key={r.id}
+                            onPress={() => {
+                              const ids = on ? member!.roleIds.filter((x) => x !== r.id) : [...(member?.roleIds ?? []), r.id];
+                              setMemberRoles(sid, uid, ids).catch(() => toast("Couldn't change roles."));
+                            }}
+                            accessibilityRole="checkbox"
+                            accessibilityState={{ checked: on }}
+                            style={{ flexDirection: "row", alignItems: "center", gap: t.s(10), paddingVertical: t.s(6) }}
+                          >
+                            <Icon name={on ? "checkbox" : "square-outline"} size={20} color={on ? t.c.accent : t.c.textFaint} />
+                            <View style={{ width: t.s(10), height: t.s(10), borderRadius: t.s(5), backgroundColor: r.color ?? t.c.textFaint }} />
+                            <Text style={{ color: t.c.text, fontSize: t.f(14.5) }}>{r.name}</Text>
+                          </Pressable>
+                        );
+                      })}
+                    <SmallAction icon="checkmark" label="Done" onPress={() => setModPage("")} />
+                  </View>
+                ) : modPage === "nick" ? (
+                  <View style={{ flexDirection: "row", gap: t.s(8), alignItems: "center" }}>
+                    <TextInput
+                      value={nick}
+                      onChangeText={setNick}
+                      placeholder={user.displayName}
+                      placeholderTextColor={t.c.textFaint}
+                      style={{ flex: 1, color: t.c.text, fontSize: t.f(15), backgroundColor: t.c.surfaceAlt, borderRadius: t.s(10), paddingHorizontal: t.s(10), height: t.s(40) }}
+                      accessibilityLabel="Nickname"
+                    />
+                    <SmallAction icon="checkmark" label="Save" onPress={() => setNickname(sid, uid, nick.trim()).then(() => setModPage("")).catch(() => toast("Couldn't change the nickname."))} />
+                  </View>
+                ) : modPage === "timeout" ? (
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: t.s(8) }}>
+                    {([["60 seconds", 60], ["5 minutes", 300], ["10 minutes", 600], ["1 hour", 3600], ["1 day", 86400], ["1 week", 604800]] as [string, number][]).map(([label, sec]) => (
+                      <SmallAction key={label} icon="time-outline" label={label} onPress={() => timeoutMember(sid, uid, sec).then(() => { setModPage(""); toast(`Timed out ${user.displayName} for ${label}`); }).catch(() => toast("Couldn't time them out."))} />
+                    ))}
+                    <SmallAction icon="close" label="Remove timeout" onPress={() => timeoutMember(sid, uid, null).then(() => { setModPage(""); toast("Timeout removed"); }).catch(() => toast("Couldn't remove the timeout."))} />
+                  </View>
+                ) : (
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: t.s(8) }}>
+                    {can(perms, PERM.MANAGE_ROLES) ? <SmallAction icon="ribbon-outline" label="Roles" onPress={() => setModPage("roles")} /> : null}
+                    {can(perms, PERM.MANAGE_NICKNAMES) ? <SmallAction icon="pencil" label="Nickname" onPress={() => { setNick(member?.nickname ?? ""); setModPage("nick"); }} /> : null}
+                    {can(perms, PERM.TIMEOUT) ? <SmallAction icon="time-outline" label="Timeout" onPress={() => setModPage("timeout")} /> : null}
+                    {can(perms, PERM.KICK) ? (
+                      <SmallAction icon="exit-outline" label="Kick" danger onPress={() => confirmThen(`Kick ${user.displayName}?`, "They can rejoin with an invite.", "Kick", () => kickMember(sid, uid).then(() => { close(); toast(`Kicked ${user.displayName}`); }).catch(() => toast("Couldn't kick them.")))} />
+                    ) : null}
+                    {can(perms, PERM.BAN) ? (
+                      <SmallAction icon="hammer-outline" label="Ban" danger onPress={() => confirmThen(`Ban ${user.displayName}?`, "They're removed and can't rejoin until unbanned.", "Ban", () => banMember(sid, uid).then(() => { close(); toast(`Banned ${user.displayName}`); }).catch(() => toast("Couldn't ban them.")))} />
+                    ) : null}
+                  </View>
+                )}
               </Row>
             ) : null}
 

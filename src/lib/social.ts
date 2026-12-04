@@ -445,3 +445,31 @@ export async function leaveGroup(conversationId: Id) {
   if (r) await r.call(`/api/conversations/${conversationId}/members/@me`, { method: "DELETE" });
   useChat.setState((s) => ({ conversations: s.conversations.filter((c) => c.id !== conversationId) }));
 }
+
+/** Starts a group DM with several friends; returns its id. */
+export async function createGroup(userIds: Id[]): Promise<Id> {
+  const r = rest();
+  if (!r) return "4003";
+  const res: any = await r.request("/api/conversations", { method: "POST", ...json({ member_ids: userIds }) });
+  const id = res?.id ?? res?.conversation?.id;
+  if (id == null) throw new Error("Flackle didn't make the group");
+  await useChat.getState().loadConversations();
+  return String(id);
+}
+
+/** Marks one channel read, here and on Flackle. */
+export async function markChannelRead(serverId: Id, channelId: Id) {
+  const key = `c:${serverId}:${channelId}`;
+  useChat.setState((s) => ({ unread: { ...s.unread, [key]: 0 }, mentions: { ...s.mentions, [key]: 0 } }));
+  const b = useChat.getState().backend;
+  if (!b) return;
+  let newest = useChat.getState().chats[key]?.messages.filter((m) => !m.pending).slice(-1)[0]?.id;
+  const r = rest();
+  if (!newest && r) {
+    try {
+      const res: any = await r.request(`/api/servers/${serverId}/channels/${channelId}/latest-message-id`);
+      newest = res?.message_id ?? res?.id ?? res?.latest_message_id;
+    } catch {}
+  }
+  if (newest) b.markRead({ kind: "channel", serverId, channelId }, String(newest));
+}

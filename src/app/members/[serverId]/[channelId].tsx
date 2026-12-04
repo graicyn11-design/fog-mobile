@@ -27,6 +27,7 @@ export default function MembersScreen() {
   const sp = usePeople((s) => s.byServer[serverId]);
   const presence = usePeople((s) => s.presence);
   const profiles = usePeople((s) => s.profiles);
+  const activities = usePeople((s) => s.activities);
   const server = useChat((s) => s.servers.find((x) => x.id === serverId));
   const show = useProfile((s) => s.show);
 
@@ -92,7 +93,8 @@ export default function MembersScreen() {
           )}
           renderItem={({ item: m }) => {
             const st = presence[m.user.id] ?? m.presence ?? "offline";
-            const status = profiles[m.user.id]?.status ?? m.user.status;
+            const act = activities[m.user.id];
+            const status = profiles[m.user.id]?.status ?? m.user.status ?? (act?.playing ? `Listening to ${act.title}` : undefined);
             const color = roleColorOf(sp, m.user.id);
             const name = m.nickname ?? m.user.displayName;
             return (

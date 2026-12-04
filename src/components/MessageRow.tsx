@@ -12,6 +12,8 @@ import { isGifUrl, gifFromUrl } from "../lib/savedGifs";
 import { GifStar } from "./GifStar";
 import { InviteCard } from "./InviteCard";
 import { inviteCodesIn } from "../lib/invites";
+import { giftCodesIn } from "../lib/extras";
+import { router } from "expo-router";
 import { useImageViewer } from "./ImageViewer";
 import { MessageText } from "./MessageText";
 import { VideoAttachment } from "./VideoAttachment";
@@ -412,6 +414,23 @@ export const MessageRow = memo(function MessageRow({
             {!m.content && showDeleted && !m.attachments.length ? <Text style={{ color: t.c.danger, fontSize: t.f(13), fontStyle: "italic" }}>Deleted message</Text> : null}
             {inviteCodesIn(m.content).map((code) => (
               <InviteCard key={code} code={code} t={t} width={Math.min(mediaWidth, 420)} />
+            ))}
+            {giftCodesIn(m.content).map((code) => (
+              <Pressable
+                key={code}
+                onPress={() => router.push({ pathname: "/gifts", params: { code } })}
+                accessibilityRole="button"
+                style={{ flexDirection: "row", alignItems: "center", gap: t.s(12), marginTop: t.s(6), padding: t.s(12), borderRadius: t.s(12), backgroundColor: t.c.surface, borderWidth: 1, borderColor: t.c.border, width: Math.min(mediaWidth, 360) }}
+              >
+                <View style={{ width: t.s(40), height: t.s(40), borderRadius: t.s(10), backgroundColor: t.c.accent + "33", alignItems: "center", justifyContent: "center" }}>
+                  <Icon name="gift" size={20} color={t.c.accent} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ color: t.c.text, fontSize: t.f(14.5), fontWeight: "800" }}>A gift on Flackle</Text>
+                  <Text style={{ color: t.c.textMuted, fontSize: t.f(12.5) }}>Tap to see it and claim it</Text>
+                </View>
+                <Icon name="chevron-forward" size={18} color={t.c.textFaint} />
+              </Pressable>
             ))}
             {media.urls.map((u) => (
               <InlineMedia key={u.slice(0, 80)} url={u} t={t} maxWidth={mediaWidth} look={look} />

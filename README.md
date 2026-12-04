@@ -27,6 +27,16 @@ Every push to `main` builds both apps on GitHub and, if the Android build opens 
 - **Inbox:** a tab with your mentions (tap to jump to the message) and For You updates, like Discord's notifications tab.
 - **Search and pins:** search any channel or DM, see its pinned messages, and pin or unpin from a message's long-press menu. Results jump straight to the message.
 - **You:** set Online, Idle, Do Not Disturb or Invisible, a custom status, your display name, about me and profile picture. Long-press a DM to mute it. People's Flackle custom typing indicators show in chats.
+- **Everything else from Flackle:**
+  - channels: long-press to mark read, mute, set notifications (default, all, mentions, nothing) or copy the ID; people who can manage channels can create, rename and delete them
+  - servers: leave, see and lift with your lifts, and (with Ban Members) see bans and unban
+  - moderation on profiles, if you have the permission: roles, nicknames, timeouts, kick and ban; moderators can delete others' messages
+  - forward any message to DMs and channels with a note
+  - group DMs: start one from Friends; long-press to leave
+  - saved media, gifts (and gift links in chat), lifts
+  - profiles show what people are listening to (Spotify, Apple Music, TIDAL, Deezer, Amazon Music) and their Flackle profile cards (about me, links, music, games, local time)
+  - your own custom typing indicator in Edit profile
+  - calls: turn your camera on, and watch cameras and screen shares in Flackle's call view
 - **Videos, custom emoji and stickers:** videos play right in the chat with controls and full screen. GIF-style videos loop on their own. Flackle's custom and animated emoji show in messages and reactions (big when a message is only emoji), and your own emoji packs are in the composer's emoji tab. KLIPY stickers show without a box behind them.
 - **Server folders:** the server list matches Flackle's order and folders. Tap a folder to open or close it. Servers joined, left or moved on another device show up when you come back to the app.
 - **Notifications:**

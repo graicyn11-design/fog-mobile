@@ -18,8 +18,44 @@ export interface ServerPeople {
   loadingMore: boolean;
 }
 
+/** What someone is listening to (Flackle shares Spotify, Apple Music, TIDAL, Deezer, Amazon Music). */
+export interface Activity {
+  app?: string;
+  title?: string;
+  artist?: string;
+  album?: string;
+  playing: boolean;
+  artUrl?: string;
+  durationMs?: number;
+  positionMs?: number;
+  at: number;
+}
+
+const APP_NAMES: Record<string, string> = { spotify: "Spotify", apple_music: "Apple Music", amazon_music: "Amazon Music", deezer: "Deezer", tidal: "TIDAL" };
+export const appName = (app?: string) => (app ? APP_NAMES[app] ?? app : "Music");
+
+export function toActivity(userId: string, a: any): Activity | null {
+  if (!a || typeof a !== "object") return null;
+  const t = a.track ?? a;
+  const title = t.title ?? t.name ?? a.details;
+  if (!title) return null;
+  return {
+    app: a.app ?? a.source ?? a.platform ?? undefined,
+    title: String(title),
+    artist: t.artist ?? t.artists ?? a.state ?? undefined,
+    album: t.album ?? undefined,
+    playing: a.playing !== false && a.paused !== true,
+    artUrl: a.art_key ? `https://flackle.com/api/users/by-id/${userId}/activity-art?k=${encodeURIComponent(a.art_key)}` : a.art_url ?? a.art ?? undefined,
+    durationMs: Number(a.duration_ms ?? t.duration_ms) || undefined,
+    positionMs: Number(a.position_ms ?? t.position_ms) || undefined,
+    at: Date.parse(a.updated_at ?? "") || Date.now(),
+  };
+}
+
 interface PeopleStore {
   byServer: Record<Id, ServerPeople>;
+  /** What people are listening to right now. */
+  activities: Record<Id, Activity>;
   /** Online status by user, from member lists, friends and live updates. */
   presence: Record<Id, Presence>;
   /** Latest profile details by user (custom status, bio, banner), from any source. */
@@ -82,6 +118,7 @@ export const usePeople = create<PeopleStore>()((set, get) => {
 
   return {
     byServer: {},
+    activities: {},
     presence: {},
     profiles: {},
 
@@ -163,7 +200,7 @@ export const usePeople = create<PeopleStore>()((set, get) => {
       asked.clear();
       cardTried.clear();
       queue.clear();
-      set({ byServer: {}, presence: {}, profiles: {} });
+      set({ byServer: {}, presence: {}, profiles: {}, activities: {} });
     },
   };
 });
@@ -218,6 +255,37 @@ export const PRESENCE_LABEL: Record<Presence, string> = { online: "Online", idle
 // Live updates: someone's status changed, or they edited their profile.
 tapFrames.add((f) => {
   const p: any = f.payload ?? {};
+  if (f.type === "hello") {
+    // The first frame lists who's online and what they're listening to.
+    const presence: Record<Id, Presence> = {};
+    const acts: Record<Id, Activity> = {};
+    const eachOf = (v: any, fn: (id: string, x: any) => void) => {
+      if (Array.isArray(v)) v.forEach((x) => x && fn(String(x.user_id ?? x.id ?? ""), x));
+      else if (v && typeof v === "object") Object.entries(v).forEach(([id, x]) => fn(id, x));
+    };
+    eachOf(p.presences, (id, x) => {
+      const st = toPresence(typeof x === "string" ? x : x?.status);
+      if (id && st) presence[id] = st;
+    });
+    eachOf(p.activities, (id, x) => {
+      const a = toActivity(id, x?.activity ?? x);
+      if (id && a) acts[id] = a;
+    });
+    usePeople.setState((s) => ({ presence: { ...s.presence, ...presence }, activities: { ...s.activities, ...acts } }));
+    return;
+  }
+  if (f.type === "activity_update") {
+    const id = p.user_id ?? p.user?.id;
+    if (id == null) return;
+    const a = toActivity(String(id), p.activity ?? p);
+    usePeople.setState((s) => {
+      const activities = { ...s.activities };
+      if (a) activities[String(id)] = a;
+      else delete activities[String(id)];
+      return { activities };
+    });
+    return;
+  }
   if (f.type === "presence_update") {
     const id = p.user_id ?? p.user?.id;
     const st = toPresence(p.status ?? p.presence);

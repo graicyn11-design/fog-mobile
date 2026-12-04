@@ -21,6 +21,8 @@ import { isPendingId } from "../lib/util/ids";
 import { useKeyboardInset } from "../lib/useKeyboardInset";
 import { useJump } from "../lib/nav";
 import { setPinned } from "../lib/social";
+import { can, loadPerms, PERM, usePerms } from "../lib/extras";
+import { router } from "expo-router";
 import { Composer, type ComposerMode } from "./Composer";
 import { EmojiPicker, QUICK, rememberEmoji } from "./EmojiPicker";
 import { MessageRow, type RowFlags } from "./MessageRow";
@@ -87,6 +89,10 @@ export function ChatView({ scope, title, startLabel, atScreenBottom = true }: { 
     if (serverId && messages.length) usePeople.getState().want(serverId, [...new Set(messages.map((m) => m.author.id))]);
   }, [serverId, messages]);
   const showProfile = useProfile((s) => s.show);
+  const myPerms = usePerms((s) => (serverId ? s.bySrv[serverId] : undefined));
+  useEffect(() => {
+    if (serverId) void loadPerms(serverId);
+  }, [serverId]);
   const onPressAuthor = useCallback((m: Message) => showProfile({ userId: m.author.id, serverId, user: m.author }), [showProfile, serverId]);
 
   // Newest first for the inverted list, with grouping flags worked out against the previous
@@ -223,8 +229,10 @@ export function ChatView({ scope, title, startLabel, atScreenBottom = true }: { 
               })
               .catch(() => toast(`Couldn't ${m.pinned ? "unpin" : "pin"} it. You may not have permission.`)),
         });
+      if (!isPendingId(m.id)) actions.push({ label: "Forward", icon: "arrow-redo-outline", onPress: () => router.push({ pathname: "/forward", params: { message: m.id } }) });
       if (!isPendingId(m.id)) actions.push({ label: "Copy message ID", icon: "finger-print-outline", onPress: () => Clipboard.setStringAsync(m.id).then(() => toast("Copied ID")) });
-      if (isMine(m)) actions.push({ label: "Delete", icon: "trash-outline", danger: true, onPress: () => doDelete(m) });
+      // Your own messages, or anyone's if you can manage messages here.
+      if (isMine(m) || (scope.kind === "channel" && can(myPerms, PERM.MANAGE_MESSAGES))) actions.push({ label: "Delete", icon: "trash-outline", danger: true, onPress: () => doDelete(m) });
     }
   }
 

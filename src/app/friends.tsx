@@ -10,7 +10,7 @@ import { useProfile } from "../components/ProfileSheet";
 import { EmptyState, Icon, PresenceAvatar, type IconName } from "../components/ui";
 import type { User } from "../lib/flackle/types";
 import { PRESENCE_LABEL, usePeople } from "../lib/members";
-import { useFriends, type FriendRequest } from "../lib/social";
+import { createGroup, useFriends, type FriendRequest } from "../lib/social";
 import { useChat } from "../lib/store";
 import { useTheme } from "../lib/theme/useTheme";
 import { toast } from "../lib/toast";
@@ -24,10 +24,30 @@ export default function FriendsScreen() {
   const f = useFriends();
   const presence = usePeople((s) => s.presence);
   const profiles = usePeople((s) => s.profiles);
+  const activities = usePeople((s) => s.activities);
   const show = useProfile((s) => s.show);
   const [tab, setTab] = useState<Tab>("online");
   const [name, setName] = useState("");
   const [sending, setSending] = useState(false);
+  // New group DM: pick friends, then create.
+  const [picking, setPicking] = useState<Set<string> | null>(null);
+  const togglePick = (id: string) =>
+    setPicking((cur) => {
+      const next = new Set(cur ?? []);
+      if (next.has(id)) next.delete(id);
+      else if (next.size < 9) next.add(id);
+      return next;
+    });
+  const makeGroup = async () => {
+    if (!picking?.size) return;
+    try {
+      const id = await createGroup([...picking]);
+      setPicking(null);
+      router.push({ pathname: "/dm/[id]", params: { id } });
+    } catch {
+      toast("Couldn't make the group.");
+    }
+  };
 
   useEffect(() => {
     void f.load();
@@ -104,14 +124,16 @@ export default function FriendsScreen() {
 
   const person = (u: User, right: React.ReactNode, sub?: string) => (
     <Pressable
-      onPress={() => show({ userId: u.id, user: u })}
+      onPress={() => (picking && tab !== "pending" && tab !== "blocked" ? togglePick(u.id) : show({ userId: u.id, user: u }))}
       style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: t.s(12), paddingHorizontal: t.s(16), paddingVertical: t.s(9), backgroundColor: pressed ? t.c.surfaceAlt : "transparent" })}
       accessibilityRole="button"
     >
       <PresenceAvatar name={u.displayName} url={u.avatarUrl} size={40} presence={tab === "blocked" ? undefined : statusOf(u)} ring={t.c.bg} />
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={{ color: t.c.text, fontSize: t.f(15.5), fontWeight: "700" }} numberOfLines={1}>{u.displayName}</Text>
-        <Text style={{ color: t.c.textMuted, fontSize: t.f(12.5) }} numberOfLines={1}>{sub ?? profiles[u.id]?.status ?? u.status ?? `@${u.username}`}</Text>
+        <Text style={{ color: t.c.textMuted, fontSize: t.f(12.5) }} numberOfLines={1}>
+          {sub ?? profiles[u.id]?.status ?? u.status ?? (activities[u.id]?.playing ? `Listening to ${activities[u.id].title}` : `@${u.username}`)}
+        </Text>
       </View>
       <View style={{ flexDirection: "row", gap: t.s(8) }}>{right}</View>
     </Pressable>
@@ -119,7 +141,26 @@ export default function FriendsScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: t.c.bg }}>
-      <Stack.Screen options={{ title: "Friends" }} />
+      <Stack.Screen
+        options={{
+          title: picking ? `New group (${picking.size})` : "Friends",
+          headerRight: () =>
+            picking ? (
+              <View style={{ flexDirection: "row", gap: t.s(16), alignItems: "center" }}>
+                <Pressable onPress={() => setPicking(null)} hitSlop={8} accessibilityRole="button">
+                  <Text style={{ color: t.c.textMuted, fontSize: t.f(15), fontWeight: "600" }}>Cancel</Text>
+                </Pressable>
+                <Pressable onPress={makeGroup} disabled={!picking.size} hitSlop={8} accessibilityRole="button">
+                  <Text style={{ color: picking.size ? t.c.accent : t.c.textFaint, fontSize: t.f(15), fontWeight: "800" }}>Create</Text>
+                </Pressable>
+              </View>
+            ) : (
+              <Pressable onPress={() => { setPicking(new Set()); setTab("all"); }} hitSlop={8} accessibilityRole="button" accessibilityLabel="New group DM">
+                <Icon name="people-circle-outline" size={24} color={t.c.text} />
+              </Pressable>
+            ),
+        }}
+      />
       {/* Add Friend */}
       <View style={{ padding: t.s(12), gap: t.s(8) }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: t.s(8), paddingLeft: t.s(12), height: t.s(46), borderRadius: t.s(12), backgroundColor: t.c.surface }}>
@@ -186,6 +227,15 @@ export default function FriendsScreen() {
               return person(u, roundButton("lock-open-outline", `Unblock ${u.displayName}`, () => confirm(`Unblock ${u.displayName}?`, "They'll be able to message you again.", "Unblock", () => f.unblock(u.id))), "Blocked");
             }
             const u: User = item.u;
+            if (picking) {
+              const on = picking.has(u.id);
+              return person(
+                u,
+                <Pressable onPress={() => togglePick(u.id)} accessibilityRole="checkbox" accessibilityState={{ checked: on }} hitSlop={8}>
+                  <Icon name={on ? "checkmark-circle" : "ellipse-outline"} size={26} color={on ? t.c.accent : t.c.textFaint} />
+                </Pressable>
+              );
+            }
             return person(
               u,
               [

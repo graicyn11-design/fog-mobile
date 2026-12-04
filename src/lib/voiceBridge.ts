@@ -169,7 +169,8 @@ export const VOICE_BRIDGE = `
     for (var uid in m) {
       var p = m[uid] || {};
       people.push({ id: String(p.userId || uid), name: p.displayName || p.username || "Someone", avatarUrl: p.avatarUrl || undefined,
-        muted: !!(p.selfMute || p.serverMute), deafened: !!(p.selfDeafen || p.serverDeafen), speaking: !!speaking[uid] });
+        muted: !!(p.selfMute || p.serverMute), deafened: !!(p.selfDeafen || p.serverDeafen), speaking: !!speaking[uid],
+        video: !!p.cameraOn, sharing: !!p.screenSharing });
     }
     var json = JSON.stringify(people);
     if (json === lastSent) return;
@@ -275,8 +276,26 @@ export const VOICE_BRIDGE = `
       muted = !!v;
       localStreams.forEach(function (s) { s.getAudioTracks().forEach(function (t) { t.enabled = !muted; }); });
     },
-    // "Show Flackle's page" on the call screen: draw the page again while it's on screen.
-    setVisible: function (v) { if (quietStyle) quietStyle.disabled = !!v; },
+    // "Show Flackle's page" on the call screen: draw the page again while it's on screen, with
+    // Flackle's video stage (cameras and screen shares) filling it.
+    setVisible: function (v) {
+      if (quietStyle) quietStyle.disabled = !!v;
+      var vs = voiceStore();
+      try { if (vs && vs.getState().setVoiceStageVisible) vs.getState().setVoiceStageVisible(!!v); } catch (e) {}
+      try { if (vs && vs.getState().setStageFullscreen) vs.getState().setStageFullscreen(!!v); } catch (e) {}
+    },
+    // Your camera on or off (Flackle's own camera switch).
+    setCamera: function (on) {
+      var vs = voiceStore();
+      if (!vs) return post("error", { reason: "camera" });
+      var st = vs.getState();
+      try { if (st.setCameraDesired) st.setCameraDesired(!!on); else if (st.setCamera) st.setCamera(!!on); } catch (e) { post("error", { reason: "camera" }); }
+    },
+    // Start watching someone's screen share.
+    watch: function (userId) {
+      var vs = voiceStore();
+      try { if (vs && vs.getState().startWatchingScreenshare) vs.getState().startWatchingScreenshare(String(userId)); } catch (e) {}
+    },
     setDeafen: function (v) {
       var vs = voiceStore();
       if (vs && vs.getState().connection) { if (!!vs.getState().localState.selfDeafen !== !!v) vs.getState().toggleDeafen(); return; }
@@ -289,5 +308,5 @@ export const VOICE_BRIDGE = `
 true;
 `;
 
-export const voiceCall = (fn: "join" | "leave" | "setMute" | "setDeafen" | "setVisible", arg?: unknown) =>
+export const voiceCall = (fn: "join" | "leave" | "setMute" | "setDeafen" | "setVisible" | "setCamera" | "watch", arg?: unknown) =>
   `window.__appVoice && window.__appVoice.${fn}(${arg === undefined ? "" : JSON.stringify(arg)}); true;`;

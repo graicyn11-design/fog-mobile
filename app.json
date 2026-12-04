@@ -20,7 +20,8 @@
         "NSMicrophoneUsageDescription": "Flackle uses the microphone so you can talk in voice channels.",
         "UIBackgroundModes": [
           "audio"
-        ]
+        ],
+        "NSCameraUsageDescription": "Flackle uses the camera so you can turn on video in calls."
       }
     },
     "android": {
@@ -28,7 +29,8 @@
       "permissions": [
         "RECORD_AUDIO",
         "MODIFY_AUDIO_SETTINGS",
-        "POST_NOTIFICATIONS"
+        "POST_NOTIFICATIONS",
+        "CAMERA"
       ],
       "adaptiveIcon": {
         "backgroundColor": "#111115",

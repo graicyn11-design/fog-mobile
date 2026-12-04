@@ -16,6 +16,7 @@ import type { Rest } from "./flackle/rest";
 import { HttpError } from "./flackle/rest";
 import { parseScope, type Message, type ScopeKey } from "./flackle/types";
 import { useSettings } from "./settings";
+import { useChannelPrefs } from "./extras";
 import { mentionsMe, tapIncoming, useChat } from "./store";
 
 export const CHANNEL_ID = "messages";
@@ -122,13 +123,20 @@ function onIncoming(msg: Message, key: ScopeKey) {
   if (muted) return; // muted on Flackle
   // A server muted, or set to "nothing" / "only @mentions", on Flackle.
   const ps = parseScope(key);
+  let forceAll = false;
   if (ps?.kind === "channel") {
     const pref = useChat.getState().serverPrefs[ps.serverId];
+    const chan = useChannelPrefs.getState().byKey[key];
     if (pref?.mutedUntil && pref.mutedUntil > Date.now()) return;
-    if (pref?.level === "nothing") return;
-    if (pref?.level === "mentions" && !pinged) return;
+    if (chan?.mutedUntil && chan.mutedUntil > Date.now()) return;
+    // A channel's own setting wins over the server's ("default" follows the server).
+    const level = chan?.level && chan.level !== "default" ? chan.level : pref?.level;
+    if (level === "nothing") return;
+    if (level === "mentions" && !pinged) return;
+    // Explicitly "all messages" on Flackle: notify even if the app is set to mentions only.
+    if (level === "all") forceAll = true;
   }
-  if (!isDm && (s.notifyServers === "none" || (s.notifyServers === "mentions" && !pinged))) return;
+  if (!isDm && (s.notifyServers === "none" || (s.notifyServers === "mentions" && !pinged && !forceAll))) return;
   const body = s.notifyPreview ? bodyOf(msg) : "New message";
   if (AppState.currentState === "active") {
     if (useChat.getState().activeScope === key || !s.inAppBanners) return;

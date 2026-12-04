@@ -9,6 +9,7 @@ import { toUser } from "./flackle/normalize";
 import type { Channel, Conversation, Frame, Server } from "./flackle/types";
 import { tapFrames, useChat } from "./store";
 import { voiceCall } from "./voiceBridge";
+import { toast } from "./toast";
 
 export type VoiceStatus = "idle" | "joining" | "connected" | "failed" | "leaving";
 
@@ -19,6 +20,10 @@ export interface VoiceParticipant {
   muted?: boolean;
   deafened?: boolean;
   speaking?: boolean;
+  /** Camera on. */
+  video?: boolean;
+  /** Sharing their screen. */
+  sharing?: boolean;
 }
 
 const REASONS: Record<string, string> = {
@@ -75,6 +80,11 @@ interface VoiceStore {
   leave(): void;
   toggleMute(): void;
   toggleDeafen(): void;
+  /** Your camera, through Flackle's call. */
+  camera: boolean;
+  toggleCamera(): Promise<void>;
+  /** Shows Flackle's own call page with cameras and screen shares; watches a screen share if given. */
+  watchVideo(userId?: string): void;
   setShowPage(v: boolean): void;
   retry(): void;
   onBridge(type: string, data: any): void;
@@ -130,7 +140,7 @@ export const useVoice = create<VoiceStore>()((set, get) => {
     if (s.status !== "idle") get().leave();
     const demo = useChat.getState().backend?.kind === "demo";
     set({
-      status: "joining", demo, muted: false, deafened: false, error: undefined, startedAt: undefined, showPage: false, selfLevel: 0, remoteLevel: 0,
+      status: "joining", demo, muted: false, deafened: false, camera: false, error: undefined, startedAt: undefined, showPage: false, selfLevel: 0, remoteLevel: 0,
       ring: false, serverId: undefined, serverName: undefined, session: s.session + 1, ...fields,
     });
     if (!demo)
@@ -144,7 +154,7 @@ export const useVoice = create<VoiceStore>()((set, get) => {
     const me = useChat.getState().me;
     const people: VoiceParticipant[] = [
       { id: me?.id ?? "1000", name: me?.displayName ?? "You" },
-      { id: "1001", name: "Marlowe" },
+      { id: "1001", name: "Marlowe", video: true },
       { id: "1005", name: "Pip", muted: true },
       { id: "1003", name: "Tovah" },
     ];
@@ -179,6 +189,7 @@ export const useVoice = create<VoiceStore>()((set, get) => {
     ring: false,
     pageUrl: ORIGIN + "/app",
     incoming: null,
+    camera: false,
     session: 0,
     muted: false,
     deafened: false,
@@ -251,6 +262,23 @@ export const useVoice = create<VoiceStore>()((set, get) => {
       if (!get().demo) run(voiceCall("setMute", muted));
     },
 
+    async toggleCamera() {
+      const on = !get().camera;
+      if (on && !get().demo && Platform.OS === "android") {
+        const ok = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.CAMERA).catch(() => "denied");
+        if (ok !== PermissionsAndroid.RESULTS.GRANTED) return void toast("Allow the camera for Flackle in your phone's settings.");
+      }
+      set({ camera: on });
+      if (!get().demo) run(voiceCall("setCamera", on));
+    },
+
+    watchVideo(userId) {
+      set({ showPage: true });
+      if (get().demo) return;
+      run(voiceCall("setVisible", true));
+      if (userId) run(voiceCall("watch", userId));
+    },
+
     toggleDeafen() {
       const deafened = !get().deafened;
       set({ deafened });
@@ -295,7 +323,8 @@ export const useVoice = create<VoiceStore>()((set, get) => {
         case "participants": {
           if (!data?.key || !Array.isArray(data.list)) return;
           const map: Record<string, VoiceParticipant> = {};
-          for (const p of data.list) if (p?.id) map[String(p.id)] = { id: String(p.id), name: String(p.name ?? "Someone"), avatarUrl: p.avatarUrl, muted: !!p.muted, deafened: !!p.deafened, speaking: !!p.speaking };
+          for (const p of data.list)
+            if (p?.id) map[String(p.id)] = { id: String(p.id), name: String(p.name ?? "Someone"), avatarUrl: p.avatarUrl, muted: !!p.muted, deafened: !!p.deafened, speaking: !!p.speaking, video: !!p.video, sharing: !!p.sharing };
           set((st) => ({ channelStates: { ...st.channelStates, [String(data.key)]: map } }));
           return;
         }

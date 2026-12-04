@@ -63,7 +63,7 @@ export function VoiceHost() {
     >
       {showPage ? (
         <View style={{ flexDirection: "row", alignItems: "center", gap: t.s(10), paddingHorizontal: t.s(14), paddingVertical: t.s(10), backgroundColor: t.c.surface }}>
-          <Text style={{ flex: 1, color: t.c.text, fontSize: t.f(15), fontWeight: "700" }}>Flackle's voice page</Text>
+          <Text style={{ flex: 1, color: t.c.text, fontSize: t.f(15), fontWeight: "700" }}>Call video</Text>
           <Pressable onPress={() => setShowPage(false)} hitSlop={10} accessibilityLabel="Hide Flackle's page">
             <Text style={{ color: t.c.accent, fontSize: t.f(15), fontWeight: "700" }}>Hide</Text>
           </Pressable>
@@ -162,6 +162,18 @@ export function ParticipantTile({ p, size }: { p: VoiceParticipant; size: number
       <Text style={{ color: t.c.text, fontSize: t.f(13.5), fontWeight: "600" }} numberOfLines={1}>
         {p.name}
       </Text>
+      {/* Camera or screen share on: tap to watch it in Flackle's call view. */}
+      {p.video || p.sharing ? (
+        <Pressable
+          onPress={() => useVoice.getState().watchVideo(p.sharing ? p.id : undefined)}
+          accessibilityRole="button"
+          accessibilityLabel={p.sharing ? `Watch ${p.name}'s screen` : `See ${p.name}'s camera`}
+          style={{ flexDirection: "row", alignItems: "center", gap: t.s(4), paddingHorizontal: t.s(8), paddingVertical: t.s(3), borderRadius: t.s(10), backgroundColor: t.c.danger }}
+        >
+          <Icon name={p.sharing ? "desktop-outline" : "videocam"} size={12} color="#fff" />
+          <Text style={{ color: "#fff", fontSize: t.f(11), fontWeight: "800" }}>{p.sharing ? "LIVE" : "VIDEO"}</Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }
