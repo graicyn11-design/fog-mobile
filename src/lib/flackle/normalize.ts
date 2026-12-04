@@ -2,7 +2,7 @@
 // Fog Client's plugins (which were checked against the live app); the rest are tolerant guesses
 // that accept the common spellings. If a screen shows blank names or dates, this is the file to fix.
 
-import type { Attachment, Channel, ChannelKind, Conversation, Member, Message, Presence, Reaction, ReplyRef, Role, ScopeKey, Server, Uploaded, User } from "./types";
+import type { Attachment, Channel, ChannelKind, Conversation, LinkEmbed, Member, Message, Presence, Reaction, ReplyRef, Role, ScopeKey, Server, Uploaded, User } from "./types";
 
 type J = Record<string, any>;
 
@@ -204,6 +204,39 @@ export function emojiOf(e: any): { emoji: string; imageUrl?: string } | null {
 }
 
 /** Accepts [{emoji, count, me}], [{emoji_name, users:[…]}], or a {"👍": 3} map. */
+/** Link previews in a message's embeds (camelCase or snake_case). Picture and GIF embeds aren't here. */
+export function toLinkEmbeds(raw: unknown): LinkEmbed[] {
+  if (!Array.isArray(raw)) return [];
+  const out: LinkEmbed[] = [];
+  for (const e of raw as any[]) {
+    if (!e || typeof e !== "object") continue;
+    const title = str(e.title);
+    const provider = str(e.providerName) ?? str(e.provider_name) ?? str(e.provider?.name);
+    const description = str(e.description);
+    if (!title && !provider && !description) continue;
+    const titleUrl = str(e.titleUrl) ?? str(e.title_url) ?? str(e.url) ?? "";
+    out.push({
+      url: str(e.url) ?? titleUrl,
+      provider,
+      providerUrl: str(e.providerUrl) ?? str(e.provider_url) ?? str(e.provider?.url),
+      title,
+      titleUrl,
+      description,
+      author: str(e.author?.name) ?? str(e.author_name),
+      authorUrl: str(e.author?.url) ?? str(e.author_url),
+      imageUrl: str(e.imageUrl) ?? str(e.image_url) ?? str(e.image?.url),
+      thumbnailUrl: str(e.thumbnailUrl) ?? str(e.thumbnail_url) ?? str(e.thumbnail?.url),
+      videoUrl: str(e.videoUrl) ?? str(e.video_url),
+      color: typeof e.color === "number" ? `#${e.color.toString(16).padStart(6, "0")}` : str(e.color),
+      youtubeId: youtubeIdOf(titleUrl),
+    });
+  }
+  return out;
+}
+
+const youtubeIdOf = (url: string) =>
+  (url.match(/^https?:\/\/(?:www\.|m\.|music\.)?youtube\.com\/(?:watch\?(?:[^#]*&)?v=|shorts\/|embed\/|live\/)([\w-]{11})/i) ?? url.match(/^https?:\/\/(?:www\.)?youtu\.be\/([\w-]{11})/i))?.[1];
+
 export function toReactions(raw: any, meId?: string): Reaction[] | undefined {
   if (!raw) return undefined;
   if (!Array.isArray(raw) && typeof raw === "object") {
@@ -286,6 +319,10 @@ export function toMessage(m: J, scope: ScopeKey): Message {
     replyTo: replyId ? toReplyRef(replyId, reply && typeof reply === "object" ? reply : null) : undefined,
     editHistory: toEditHistory(m.edit_history ?? m.editHistory),
     pinned: m.pinned === true || undefined,
+    linkEmbeds: (() => {
+      const e = toLinkEmbeds(m.embeds);
+      return e.length ? e : undefined;
+    })(),
     ...systemKind(m),
   };
 }

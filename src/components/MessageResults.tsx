@@ -34,7 +34,7 @@ export function ResultRow({ m, t, onPress, context }: { m: Message; t: Theme; on
             {dayLabel(m.createdAt)} {timeOf(m.createdAt, clock24)}
           </Text>
         </View>
-        {m.content ? <MessageText content={m.content.length > 400 ? m.content.slice(0, 400) + "…" : m.content} t={t} /> : null}
+        {m.content ? <MessageText content={m.content.length > 400 ? m.content.slice(0, 400) + "…" : m.content} t={t} scopeKey={m.scope} /> : null}
         {media ? (
           <View style={{ flexDirection: "row", alignItems: "center", gap: t.s(5) }}>
             <Icon name="attach" size={14} color={t.c.textFaint} />

@@ -34,7 +34,7 @@ class KeepAliveService : Service() {
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     val title = intent?.getStringExtra(EXTRA_TITLE) ?: "Flackle"
-    val text = intent?.getStringExtra(EXTRA_TEXT) ?: "Connected"
+    val text = intent?.getStringExtra(EXTRA_TEXT) ?: ""
     val notification = buildNotification(title, text)
     try {
       if (Build.VERSION.SDK_INT >= 34) {
@@ -81,7 +81,7 @@ class KeepAliveService : Service() {
     val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && manager.getNotificationChannel(CHANNEL_ID) == null) {
       val channel = NotificationChannel(CHANNEL_ID, "Background connection", NotificationManager.IMPORTANCE_MIN)
-      channel.description = "Keeps Flackle connected so new messages arrive right away. You can hide this notification here."
+      channel.description = "Lets new messages arrive right away. Turn this off to hide it; messages still arrive."
       channel.setShowBadge(false)
       manager.createNotificationChannel(channel)
     }
@@ -91,16 +91,17 @@ class KeepAliveService : Service() {
       else null
     var icon = resources.getIdentifier("notification_icon", "drawable", packageName)
     if (icon == 0) icon = applicationInfo.icon
-    return NotificationCompat.Builder(this, CHANNEL_ID)
+    val builder = NotificationCompat.Builder(this, CHANNEL_ID)
       .setContentTitle(title)
-      .setContentText(text)
       .setSmallIcon(icon)
-      .setOngoing(true)
+      // Android 13 and later let you swipe it away; the connection keeps working.
+      .setOngoing(false)
       .setShowWhen(false)
       .setSilent(true)
       .setPriority(NotificationCompat.PRIORITY_MIN)
       .setCategory(NotificationCompat.CATEGORY_SERVICE)
       .setContentIntent(pending)
-      .build()
+    if (text.isNotEmpty()) builder.setContentText(text)
+    return builder.build()
   }
 }

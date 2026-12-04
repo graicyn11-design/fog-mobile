@@ -15,6 +15,7 @@ import { inviteCodesIn } from "../lib/invites";
 import { giftCodesIn } from "../lib/extras";
 import { router } from "expo-router";
 import { useImageViewer } from "./ImageViewer";
+import { LinkEmbeds } from "./LinkEmbeds";
 import { MessageText } from "./MessageText";
 import { VideoAttachment } from "./VideoAttachment";
 import { isVideoFileUrl } from "../lib/flackle/normalize";
@@ -409,7 +410,7 @@ export const MessageRow = memo(function MessageRow({
               </View>
             ) : null}
             {m.content && !media.onlyMedia ? (
-              <MessageText content={m.content} t={t} myName={myName} style={showDeleted ? { color: t.c.danger, opacity: 0.85 } : undefined} />
+              <MessageText content={m.content} t={t} myName={myName} scopeKey={m.scope} myId={meId} style={showDeleted ? { color: t.c.danger, opacity: 0.85 } : undefined} />
             ) : null}
             {!m.content && showDeleted && !m.attachments.length ? <Text style={{ color: t.c.danger, fontSize: t.f(13), fontStyle: "italic" }}>Deleted message</Text> : null}
             {inviteCodesIn(m.content).map((code) => (
@@ -435,6 +436,7 @@ export const MessageRow = memo(function MessageRow({
             {media.urls.map((u) => (
               <InlineMedia key={u.slice(0, 80)} url={u} t={t} maxWidth={mediaWidth} look={look} />
             ))}
+            <LinkEmbeds m={m} t={t} maxWidth={mediaWidth} />
             {m.attachments.map((a, i) => (
               <AttachmentView key={a.url + i} a={a} t={t} maxWidth={mediaWidth} look={look} />
             ))}

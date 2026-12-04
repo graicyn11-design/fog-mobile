@@ -5,6 +5,10 @@ import android.content.Context
 import android.content.Intent
 import android.media.projection.MediaProjectionManager
 import android.os.Build
+import android.provider.Settings
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebView
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.ReactContext
 import com.facebook.react.bridge.UiThreadUtil
@@ -139,6 +143,54 @@ class KeepAliveModule : Module() {
 
     Function("isScreenSharing") {
       ScreenCapture.isRunning
+    }
+
+    // Where the call page reads frames while sharing is on (after the page reloaded), or null.
+    Function("screenInfo") {
+      if (!ScreenCapture.isRunning) return@Function null
+      mapOf("url" to ScreenCapture.url(), "width" to ScreenCapture.width, "height" to ScreenCapture.height, "fps" to ScreenCapture.FPS)
+    }
+
+    // Keeps the call page's process as important as the app while you're in other apps, so
+    // Android doesn't close it (which would end screen sharing and drop the call for a moment).
+    Function("boostWebViews") {
+      val activity = appContext.currentActivity ?: return@Function false
+      activity.runOnUiThread {
+        fun walk(v: View) {
+          if (v is WebView && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+              v.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+            } catch (e: Exception) {
+            }
+          }
+          if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))
+        }
+        try {
+          walk(activity.window.decorView)
+        } catch (e: Exception) {
+        }
+      }
+      true
+    }
+
+    // Opens Android's settings for the quiet background-connection notification, where it can
+    // be switched off (the connection keeps working).
+    Function("openConnectionNotificationSettings") {
+      val context = appContext.reactContext ?: return@Function false
+      val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+          .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+          .putExtra(Settings.EXTRA_CHANNEL_ID, KeepAliveService.CHANNEL_ID)
+      } else {
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).setData(android.net.Uri.parse("package:" + context.packageName))
+      }
+      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      try {
+        context.startActivity(intent)
+        true
+      } catch (e: Exception) {
+        false
+      }
     }
 
     // ---- where call sound plays ----

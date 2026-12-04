@@ -160,6 +160,24 @@ export interface ReplyRef {
   hasAttachments?: boolean;
 }
 
+/** A link preview under a message (a Discord-style embed). */
+export interface LinkEmbed {
+  url: string;
+  provider?: string;
+  providerUrl?: string;
+  title?: string;
+  titleUrl?: string;
+  description?: string;
+  author?: string;
+  authorUrl?: string;
+  imageUrl?: string;
+  thumbnailUrl?: string;
+  videoUrl?: string;
+  color?: string;
+  /** Set for YouTube links: plays right in the chat. */
+  youtubeId?: string;
+}
+
 export interface Message {
   id: Id;
   /** Temporary id ("pending-<nonce>") until the server acknowledges the send. */
@@ -184,6 +202,8 @@ export interface Message {
   kind?: "join" | "pin" | "call" | "system";
   /** For calls: whether you (or anyone) joined, and how long it lasted. */
   call?: { joined: Id[]; durationMs?: number; ended: boolean };
+  /** Link previews Flackle attached to the message (others are loaded when shown). */
+  linkEmbeds?: LinkEmbed[];
   /** Earlier versions of an edited message, oldest first. */
   editHistory?: { content: string; at?: number }[];
   pending?: boolean;

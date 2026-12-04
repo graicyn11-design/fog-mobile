@@ -46,7 +46,7 @@ Every push to `main` builds both apps on GitHub and, if the Android build opens 
   - transfer ownership, audit log, bans, lifts
   - stats channels: members and online now, activity history, active users, the activity calendar and the message punch card
   - in voice, tap someone to mute or deafen them for everyone, move them or disconnect them (with the permissions)
-- **Messages:** Mark unread, Copy message link and Report message in the long-press menu. Full markdown: `#` headings, `-#` small text, `>` and `>>>` quotes, ` ``` ` code blocks, bullet and numbered lists, `||spoilers||`, `__underline__`, `***bold italic***` and `[masked links](https://…)`. React with your custom emoji and favorites.
+- **Messages:** Mark unread, Copy message link and Report message in the long-press menu. Full markdown: `#` headings, `-#` small text, `>` and `>>>` quotes, ` ``` ` code blocks, bullet and numbered lists, `||spoilers||`, `__underline__`, `***bold italic***` and `[masked links](https://…)`. React with your custom emoji and favorites. Channel mentions (`<#channel>`), people (`<@user>`), roles (`<@&role>`) and flackle.com channel or message links show as tappable names, like Discord. Links get previews under the message (title, description, picture), and YouTube links play right in the chat.
 - **Your account (You tab):**
   - profile cards: banner, card colors, and the cards on your profile (about me with text, headings, links, pictures and socials; notes, sections, links, pictures, music, games, local time, weather)
   - privacy & safety: share your activity or not, apps never to show, how blocked people's messages look (hidden, collapsed or shown), group DM warnings, blocked list
@@ -54,7 +54,8 @@ Every push to `main` builds both apps on GitHub and, if the Android build opens 
   - account standing (warnings), request your data, delete your account (or cancel that), Flackle membership
   - report people from their profile
 - **Voice settings:** push to talk (a big Hold to talk button in calls), echo cancellation, noise suppression and automatic volume (each can be turned off), pick the microphone, and on Android where calls play (speaker, earpiece or Bluetooth).
-- **Share your screen from Android:** the Share screen button in a call. Android asks first and shows that you're sharing; stop from the call or the notification.
+- **Share your screen from Android:** the Share screen button in a call. Android asks first and shows that you're sharing; stop from the call or the notification. Sharing keeps going while you use other apps. Pick "Entire screen" in Android's prompt to share whatever you open.
+- **Cameras and screen shares:** the TV button on the call screen (or a VIDEO/LIVE badge) opens Flackle's own call view, laid out like on a computer so Flackle doesn't show its "coming to mobile" notice there.
 - **Videos, custom emoji and stickers:** videos play right in the chat with controls and full screen. GIF-style videos loop on their own. Flackle's custom and animated emoji show in messages and reactions (big when a message is only emoji), and your own emoji packs are in the composer's emoji tab. KLIPY stickers show without a box behind them.
 - **Server folders:** the server list matches Flackle's order and folders. Tap a folder to open or close it. Servers joined, left or moved on another device show up when you come back to the app.
 - **Notifications:**

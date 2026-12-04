@@ -85,6 +85,8 @@ const SCRIPT: Record<string, [number, string][]> = {
     [3, "do you think octopuses get bored"],
     [4, "they open jars for fun so probably yes"],
     [3, "# octopus facts\n> they have **three** hearts\n> and *blue* blood\n- nine brains (sort of)\n- can taste with their arms\n1. jars\n2. escapes\n-# source: trust me\n```js\nconst arms = 8;\n```\nending: ||they dream|| and __change color__ — [read more](https://example.com/octopus)"],
+    [1, "<@1003> this is the octopus video for <#3003> https://www.youtube.com/watch?v=dQw4w9WgXcQ"],
+    [2, "<@&r1> also see https://flackle.com/app/channels/2001/3001#message-123"],
   ],
   "c:2002:3101": [
     [2, "new pixel piece: a lighthouse in 32×32, took way too long on the waves"],

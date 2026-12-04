@@ -2,30 +2,39 @@
 //   blocks: ```code blocks```, > quotes and >>> quotes, # headings (#, ##, ###), -# small text,
 //           - and * bullet lists, 1. numbered lists
 //   inline: links and [masked links](https://…), `code`, **bold**, *italic* / _italic_,
-//           __underline__, ~~strike~~, ||spoilers|| (tap to show), @mentions, custom emoji
+//           __underline__, ~~strike~~, ||spoilers|| (tap to show), @mentions, custom emoji,
+//           <#channel>, <@user> and <@&role> mentions, and flackle.com channel/message links
 // Anything it doesn't recognise is shown as plain text.
 
 import { Image } from "expo-image";
 import { router } from "expo-router";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Linking, Text, View, type TextStyle } from "react-native";
 
 import { CUSTOM_EMOJI_G, emojiUrl } from "../lib/customEmoji";
 
 import { useFog } from "../lib/fog";
 import { inviteCodeOf } from "../lib/invites";
+import { usePeople } from "../lib/members";
+import { openScope } from "../lib/nav";
+import { useChat } from "../lib/store";
+import { useProfile } from "./ProfileSheet";
 
 import type { Theme } from "../lib/theme/useTheme";
 
 type Token = {
-  kind: "text" | "link" | "code" | "bold" | "italic" | "bolditalic" | "underline" | "strike" | "spoiler" | "mention" | "emoji";
+  kind: "text" | "link" | "code" | "bold" | "italic" | "bolditalic" | "underline" | "strike" | "spoiler" | "mention" | "emoji" | "channel" | "user" | "role" | "dmlink";
   text: string;
   id?: string;
   url?: string;
+  serverId?: string;
+  messageId?: string;
 };
 
+// Flackle writes mentions as <#channel>, <@user> and <@&role>; links to a channel or a message
+// on flackle.com show as the channel's name, like on Discord.
 const PATTERN =
-  /<a?:([\w~-]+):(\d{5,})>|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>]+)|`([^`\n]+)`|\|\|([^|]+?)\|\||\*\*\*([^*\n]+)\*\*\*|\*\*([^*\n]+)\*\*|__([^_\n]+)__|~~([^~\n]+)~~|(?<![\w*])\*([^*\n]+)\*(?!\w)|(?<![\w])_([^_\n]+)_(?!\w)|(@[\w.\-]{2,32})/g;
+  /<#(\d+)>|<@&(\w+)>|<@!?(\d+)>|https?:\/\/(?:www\.)?flackle\.com\/app\/(?:channels\/(\d+)\/(\d+)|conversations\/(\d+))(?:\/?#message-(\d+))?\/?|<a?:([\w~-]+):(\d{5,})>|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>]+)|`([^`\n]+)`|\|\|([^|]+?)\|\||\*\*\*([^*\n]+)\*\*\*|\*\*([^*\n]+)\*\*|__([^_\n]+)__|~~([^~\n]+)~~|(?<![\w*])\*([^*\n]+)\*(?!\w)|(?<![\w])_([^_\n]+)_(?!\w)|(@[\w.\-]{2,32})/g;
 
 export function tokenize(src: string): Token[] {
   const out: Token[] = [];
@@ -33,27 +42,116 @@ export function tokenize(src: string): Token[] {
   for (const m of src.matchAll(PATTERN)) {
     const i = m.index ?? 0;
     if (i > last) out.push({ kind: "text", text: src.slice(last, i) });
-    if (m[1] && m[2]) out.push({ kind: "emoji", text: m[1], id: m[2] });
-    else if (m[3] && m[4]) out.push({ kind: "link", text: m[3], url: m[4] });
-    else if (m[5]) {
+    if (m[1]) out.push({ kind: "channel", text: m[0], id: m[1] });
+    else if (m[2]) out.push({ kind: "role", text: m[0], id: m[2] });
+    else if (m[3]) out.push({ kind: "user", text: m[0], id: m[3] });
+    else if (m[4] && m[5]) out.push({ kind: "channel", text: m[0], serverId: m[4], id: m[5], messageId: m[7] });
+    else if (m[6]) out.push({ kind: "dmlink", text: m[0], id: m[6], messageId: m[7] });
+    else if (m[8] && m[9]) out.push({ kind: "emoji", text: m[8], id: m[9] });
+    else if (m[10] && m[11]) out.push({ kind: "link", text: m[10], url: m[11] });
+    else if (m[12]) {
       // Trailing punctuation belongs to the sentence, not the link.
-      const trail = m[5].match(/[),.!?]+$/)?.[0] ?? "";
-      const url = m[5].slice(0, m[5].length - trail.length);
+      const trail = m[12].match(/[),.!?]+$/)?.[0] ?? "";
+      const url = m[12].slice(0, m[12].length - trail.length);
       out.push({ kind: "link", text: url, url });
       if (trail) out.push({ kind: "text", text: trail });
-    } else if (m[6]) out.push({ kind: "code", text: m[6] });
-    else if (m[7]) out.push({ kind: "spoiler", text: m[7] });
-    else if (m[8]) out.push({ kind: "bolditalic", text: m[8] });
-    else if (m[9]) out.push({ kind: "bold", text: m[9] });
-    else if (m[10]) out.push({ kind: "underline", text: m[10] });
-    else if (m[11]) out.push({ kind: "strike", text: m[11] });
-    else if (m[12]) out.push({ kind: "italic", text: m[12] });
-    else if (m[13]) out.push({ kind: "italic", text: m[13] });
-    else if (m[14]) out.push({ kind: "mention", text: m[14] });
+    } else if (m[13]) out.push({ kind: "code", text: m[13] });
+    else if (m[14]) out.push({ kind: "spoiler", text: m[14] });
+    else if (m[15]) out.push({ kind: "bolditalic", text: m[15] });
+    else if (m[16]) out.push({ kind: "bold", text: m[16] });
+    else if (m[17]) out.push({ kind: "underline", text: m[17] });
+    else if (m[18]) out.push({ kind: "strike", text: m[18] });
+    else if (m[19]) out.push({ kind: "italic", text: m[19] });
+    else if (m[20]) out.push({ kind: "italic", text: m[20] });
+    else if (m[21]) out.push({ kind: "mention", text: m[21] });
     last = i + m[0].length;
   }
   if (last < src.length) out.push({ kind: "text", text: src.slice(last) });
   return out;
+}
+
+// ---------------------------------------------------------------- mentions
+
+/** #channel-name (or "#channel › message" for a message link); tap to open it here. */
+function ChannelPill({ serverId, channelId, messageId, t }: { serverId?: string; channelId: string; messageId?: string; t: Theme }) {
+  const ch = useChat((s) => {
+    if (serverId) return s.channels[serverId]?.find((c) => c.id === channelId);
+    for (const list of Object.values(s.channels)) {
+      const c = list?.find((x) => x.id === channelId);
+      if (c) return c;
+    }
+    return undefined;
+  });
+  const sid = ch?.serverId ?? serverId;
+  const loaded = useChat((s) => (sid ? !!s.channels[sid] : true));
+  const serverName = useChat((s) => (!ch && sid ? s.servers.find((x) => x.id === sid)?.name : undefined));
+  useEffect(() => {
+    if (sid && !loaded) void useChat.getState().loadChannels(sid);
+  }, [sid, loaded]);
+  const open = () => {
+    if (!sid) return;
+    if (ch?.kind === "voice") router.push({ pathname: "/voice/[serverId]/[channelId]", params: { serverId: sid, channelId } });
+    else if (ch?.kind === "stats") router.push({ pathname: "/stats/[serverId]/[channelId]", params: { serverId: sid, channelId } });
+    else openScope(`c:${sid}:${channelId}`, messageId);
+  };
+  const icon = ch?.kind === "voice" ? "🔊" : "#";
+  const name = ch ? ch.name : serverName ? `${serverName}` : "unknown-channel";
+  return (
+    <Text onPress={open} accessibilityRole="link" style={{ color: t.c.accent, backgroundColor: t.c.accent + "26", fontWeight: "600" }}>
+      {` ${icon}${name}${messageId ? " › 💬" : ""} `}
+    </Text>
+  );
+}
+
+function DmLinkPill({ conversationId, messageId, t }: { conversationId: string; messageId?: string; t: Theme }) {
+  const name = useChat((s) => s.conversations.find((c) => c.id === conversationId)?.name);
+  return (
+    <Text onPress={() => openScope(`d:${conversationId}`, messageId)} accessibilityRole="link" style={{ color: t.c.accent, backgroundColor: t.c.accent + "26", fontWeight: "600" }}>
+      {` @${name ?? "Direct message"}${messageId ? " › 💬" : ""} `}
+    </Text>
+  );
+}
+
+/** @name for <@id>: tap for their profile. */
+function UserPill({ userId, serverId, t, myId }: { userId: string; serverId?: string; t: Theme; myId?: string }) {
+  const name = usePeople((s) => {
+    const p = s.profiles[userId]?.displayName;
+    if (p) return p;
+    const m = serverId ? s.byServer[serverId]?.members[userId] : undefined;
+    if (m) return m.nickname ?? m.user.displayName;
+    for (const sp of Object.values(s.byServer)) {
+      const x = sp?.members[userId];
+      if (x) return x.nickname ?? x.user.displayName;
+    }
+    return undefined;
+  });
+  const fromChats = useChat((s) => {
+    if (s.me?.id === userId) return s.me.displayName;
+    for (const c of s.conversations) {
+      const u = c.members.find((x) => x.id === userId);
+      if (u) return u.displayName;
+    }
+    return undefined;
+  });
+  useEffect(() => {
+    if (!name && !fromChats && serverId) usePeople.getState().want(serverId, [userId]);
+  }, [name, fromChats, serverId, userId]);
+  const me = userId === myId;
+  return (
+    <Text
+      onPress={() => useProfile.getState().show({ userId, serverId })}
+      accessibilityRole="link"
+      style={{ color: me ? t.c.warning : t.c.accent, backgroundColor: me ? "rgba(245,184,74,0.22)" : t.c.accent + "26", fontWeight: "600" }}
+    >
+      {` @${name ?? fromChats ?? "user"} `}
+    </Text>
+  );
+}
+
+function RolePill({ roleId, serverId, t }: { roleId: string; serverId?: string; t: Theme }) {
+  const role = usePeople((s) => (serverId ? s.byServer[serverId]?.roles[roleId] : undefined));
+  const color = role?.color ?? t.c.accent;
+  return <Text style={{ color, backgroundColor: color + "26", fontWeight: "600" }}>{` @${role?.name ?? "role"} `}</Text>;
 }
 
 // ---------------------------------------------------------------- blocks
@@ -155,7 +253,9 @@ function Spoiler({ children, t }: { children: ReactNode; t: Theme }) {
   );
 }
 
-export function MessageText({ content, t, style, myName }: { content: string; t: Theme; style?: TextStyle; myName?: string }) {
+export function MessageText({ content, t, style, myName, scopeKey, myId }: { content: string; t: Theme; style?: TextStyle; myName?: string; scopeKey?: string; myId?: string }) {
+  // The server this message is in, for mentions written as ids.
+  const serverId = scopeKey?.startsWith("c:") ? scopeKey.split(":")[1] : undefined;
   // Fog Client: Jumbo Emoji and Mention Pills.
   const jumboOn = useFog((s) => !!s.enabled.jumboEmoji);
   const jumboSize = useFog((s) => Number(s.options.jumboEmoji?.size ?? 1.6));
@@ -214,6 +314,14 @@ export function MessageText({ content, t, style, myName }: { content: string; t:
           return <Text key={i} style={{ textDecorationLine: "line-through" }}>{inline(tok.text, i)}</Text>;
         case "spoiler":
           return <Spoiler key={i} t={t}>{inline(tok.text, i)}</Spoiler>;
+        case "channel":
+          return <ChannelPill key={i} serverId={tok.serverId} channelId={tok.id!} messageId={tok.messageId} t={t} />;
+        case "dmlink":
+          return <DmLinkPill key={i} conversationId={tok.id!} messageId={tok.messageId} t={t} />;
+        case "user":
+          return <UserPill key={i} userId={tok.id!} serverId={serverId} t={t} myId={myId} />;
+        case "role":
+          return <RolePill key={i} roleId={tok.id!} serverId={serverId} t={t} />;
         case "mention": {
           const me = !!myName && tok.text.slice(1).toLowerCase() === myName.toLowerCase();
           return (

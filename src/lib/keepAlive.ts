@@ -32,6 +32,12 @@ interface KeepAliveModule {
   startScreenShare(): Promise<{ url: string; width: number; height: number; fps: number }>;
   stopScreenShare(): boolean;
   isScreenSharing(): boolean;
+  /** Where the call page reads frames while sharing is on, or null. */
+  screenInfo(): { url: string; width: number; height: number; fps: number } | null;
+  /** Keeps the call page's process from being closed while you're in other apps. */
+  boostWebViews(): boolean;
+  /** Opens Android's settings for the background-connection notification (to switch it off). */
+  openConnectionNotificationSettings(): boolean;
   /** Where call sound plays: "auto", "speaker", "earpiece", "bluetooth" or "wired". */
   setAudioRoute(route: string): boolean;
   audioRoutes(): string[];
@@ -64,7 +70,8 @@ let wanted = false;
 function startNow() {
   if (!native || AppState.currentState !== "active") return;
   try {
-    const ok = native.start("Flackle", "Connected · new messages arrive right away");
+    // Just "Flackle": no "connected" line in your notifications.
+    const ok = native.start("Flackle", "");
     useKeepAlive.setState({ running: ok && native.isRunning() });
   } catch {
     useKeepAlive.setState({ running: false });

@@ -66,6 +66,29 @@ export const VOICE_BRIDGE = `
   };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", quiet); else quiet();
 
+  // ---- Flackle's desktop layout ----
+  // On a phone-sized screen Flackle's web app shows "Flackle Mobile is coming soon" over
+  // everything (narrower than 780 px), which hides the call's video stage. Lay the page out
+  // 1100 px wide (the web view scales it to fit) so the real call view with cameras and screen
+  // shares shows, and hide that notice in case it appears anyway.
+  var WIDE = "width=1100";
+  var desktopView = function () {
+    try {
+      var head = document.head || document.documentElement;
+      var fix = function () {
+        var m = document.querySelector('meta[name="viewport"]');
+        if (!m) { m = document.createElement("meta"); m.setAttribute("name", "viewport"); head.appendChild(m); }
+        if (m.getAttribute("content") !== WIDE) m.setAttribute("content", WIDE);
+      };
+      fix();
+      var st = document.createElement("style");
+      st.textContent = "[data-mobile-gate]{display:none!important}";
+      head.appendChild(st);
+      new MutationObserver(fix).observe(head, { childList: true, subtree: true, attributes: true, attributeFilter: ["content"] });
+    } catch (e) {}
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", desktopView); else desktopView();
+
   // ---- hooks installed before Flackle's scripts run ----
   // Cancel echo and noise, in mono: a phone's speaker is right next to its mic. Each can be
   // switched off in the app's voice settings (opts, set with setOptions).
@@ -139,8 +162,9 @@ export const VOICE_BRIDGE = `
       var nativeTrackStop = track.stop;
       track.stop = function () { stop(false); };
       screen.stop = stop;
+      // Frames keep coming while you're in other apps. Only the phone saying sharing ended
+      // (410) stops it; a missed frame is just tried again.
       (async function () {
-        var misses = 0;
         while (!stopped) {
           var t0 = Date.now();
           try {
@@ -150,9 +174,8 @@ export const VOICE_BRIDGE = `
               if (canvas.width !== bmp.width || canvas.height !== bmp.height) { canvas.width = bmp.width; canvas.height = bmp.height; }
               ctx.drawImage(bmp, 0, 0);
               if (bmp.close) bmp.close();
-              misses = 0;
-            } else if (r.status === 410 || r.status === 404) { stop(true); break; }
-          } catch (e) { if (++misses > 40) { stop(true); break; } }
+            } else if (r.status === 410) { stop(true); break; }
+          } catch (e) { await wait(250); }
           var left = 1000 / fps - (Date.now() - t0);
           if (left > 0) await wait(left);
         }

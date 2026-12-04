@@ -10,7 +10,7 @@ import { VoiceBar } from "../../components/Voice";
 import { useAuth } from "../../lib/auth";
 import { PLUGINS, useFog } from "../../lib/fog";
 import { setBackgroundCheck } from "../../lib/backgroundCheck";
-import { keepAliveSupported, setKeepAlive } from "../../lib/keepAlive";
+import { keepAliveNative, keepAliveSupported, setKeepAlive } from "../../lib/keepAlive";
 import { iosKeepAliveSupported, setIosKeepAlive } from "../../lib/iosKeepAlive";
 import { useSettings, type Settings } from "../../lib/settings";
 import { useChat } from "../../lib/store";
@@ -322,7 +322,19 @@ export default function YouTab() {
                   k="stayConnected"
                   icon="flash-outline"
                   label="Stay connected in the background"
-                  note="Messages notify instantly, even with the app closed. Shows a quiet 'Connected' notification, which you can hide in Android's notification settings. Off: the phone checks about every 15 minutes."
+                  note="Messages and calls notify instantly, even with the app closed. Android needs a small silent “Flackle” notification for this; you can hide it below. Off: the phone checks about every 15 minutes."
+                />
+              ) : null}
+              {keepAliveSupported && mode === "live" && stayConnected ? (
+                <Row
+                  icon="eye-off-outline"
+                  label="Hide the background notification"
+                  note="Opens Android's setting for it: switch it off. Messages still arrive right away."
+                  onPress={() => {
+                    try {
+                      keepAliveNative?.openConnectionNotificationSettings();
+                    } catch {}
+                  }}
                 />
               ) : null}
             </>

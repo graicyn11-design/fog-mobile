@@ -395,6 +395,15 @@ export const useVoice = create<VoiceStore>()((set, get) => {
             run(voiceCall("screenFailed"));
             return;
           }
+          // Already capturing (the call page was reloaded): carry on without asking again.
+          try {
+            const info = keepAliveNative.isScreenSharing() ? keepAliveNative.screenInfo() : null;
+            if (info) {
+              set({ sharing: true });
+              run(voiceCall("screenReady", info));
+              return;
+            }
+          } catch {}
           keepAliveNative
             .startScreenShare()
             .then((info) => {
@@ -407,6 +416,7 @@ export const useVoice = create<VoiceStore>()((set, get) => {
             });
           return;
         case "screen-stopped":
+          if (s.sharing) toast("Screen sharing stopped");
           stopSharing();
           return;
         case "devices":
@@ -416,6 +426,11 @@ export const useVoice = create<VoiceStore>()((set, get) => {
           if (data.state === "connected") {
             run(voiceCall("setOptions", options()));
             applyRoute();
+            try {
+              keepAliveNative?.boostWebViews();
+              // Android closed and reopened the call page while you were sharing: share again.
+              if (s.sharing && keepAliveNative?.isScreenSharing()) run(voiceCall("shareScreen", true));
+            } catch {}
             if (s.showPage) run(voiceCall("setVisible", false));
             set({ status: "connected", error: undefined, startedAt: s.startedAt ?? Date.now(), showPage: false });
           }
@@ -531,7 +546,8 @@ export function callParticipants(s: VoiceStore, meId?: string, meName?: string):
     const id = meId ?? (s.demo ? "1000" : "me");
     const cur = map[id] ?? { id, name: meName ?? "You" };
     // Your own mute/deafen state is known locally; speaking is measured from the mic when live.
-    map[id] = { ...cur, muted: s.muted, deafened: s.deafened, speaking: s.demo ? !!cur.speaking && !s.muted && !s.deafened : s.selfLevel > 0.04 };
+    // Your camera and screen share show on your own tile too (tap it to see them).
+    map[id] = { ...cur, muted: s.muted, deafened: s.deafened, speaking: s.demo ? !!cur.speaking && !s.muted && !s.deafened : s.selfLevel > 0.04, video: s.camera || !!cur.video, sharing: s.sharing || !!cur.sharing };
   }
   const list = Object.values(map);
   return list.sort((a, b) => (a.id === meId ? -1 : b.id === meId ? 1 : a.name.localeCompare(b.name)));
