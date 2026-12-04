@@ -2,7 +2,7 @@
 // Fog Client's plugins (which were checked against the live app); the rest are tolerant guesses
 // that accept the common spellings. If a screen shows blank names or dates, this is the file to fix.
 
-import type { Attachment, Channel, ChannelKind, Conversation, Message, Reaction, ReplyRef, ScopeKey, Server, Uploaded, User } from "./types";
+import type { Attachment, Channel, ChannelKind, Conversation, Member, Message, Presence, Reaction, ReplyRef, Role, ScopeKey, Server, Uploaded, User } from "./types";
 
 type J = Record<string, any>;
 
@@ -45,6 +45,41 @@ export function toUser(u: J | undefined | null): User {
     // confirmed: sender.display_name, sender.username
     displayName: first(str(u.display_name), str(u.displayName), str(u.global_name), str(u.nickname), username)!,
     avatarUrl: first(str(u.avatar_url), str(u.avatarUrl), str(u.avatar), str(u.image), str(u.picture)),
+    bannerUrl: first(str(u.banner_url), str(u.bannerUrl)),
+    status: first(str(u.custom_status?.text), typeof u.custom_status === "string" ? u.custom_status : undefined),
+    createdAt: toTime(u.created_at),
+  };
+}
+
+const PRESENCES = ["online", "idle", "dnd", "offline"];
+export const toPresence = (v: unknown): Presence | undefined => {
+  const s = typeof v === "string" ? v.toLowerCase() : "";
+  if (PRESENCES.includes(s)) return s as Presence;
+  if (s === "invisible") return "offline";
+  if (s === "away") return "idle";
+  if (s === "busy" || s === "do_not_disturb") return "dnd";
+  return undefined;
+};
+
+export function toRole(r: J): Role {
+  return {
+    id: String(r.id),
+    name: first(str(r.name), "role")!,
+    color: typeof r.color === "string" && /^#[0-9a-f]{6}$/i.test(r.color) ? r.color : undefined,
+    position: Number(r.position ?? 0) || 0,
+    hoist: !!r.hoist,
+    iconUrl: str(r.icon_url),
+    everyone: !!r.is_everyone,
+  };
+}
+
+export function toMember(m: J): Member {
+  return {
+    user: toUser(m.user ?? m),
+    nickname: first(str(m.nickname), str(m.nick)),
+    roleIds: Array.isArray(m.role_ids) ? m.role_ids.map(String) : Array.isArray(m.roles) ? m.roles.map((r: any) => String(r?.id ?? r)) : [],
+    presence: toPresence(m.presence ?? m.status),
+    joinedAt: toTime(m.joined_at),
   };
 }
 
@@ -97,30 +132,65 @@ export function toConversation(c: J, meId?: string): Conversation {
   };
 }
 
+/** A link straight to a video file (mp4, webm, mov) that the app can play. */
+export const isVideoFileUrl = (u: string) => /\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(u) || /(klipy|tenor|giphy)\.com\/.+\.(mp4|webm)/i.test(u);
+
 function toAttachments(m: J): Attachment[] {
-  const raw = listFrom(first(m.attachments, m.files, m.media) ?? [], "attachments");
+  const raw = [
+    ...listFrom(m.attachments ?? m.files ?? [], "attachments"),
+    // GIFs and stickers sent from Flackle's picker can come only as media, with no file.
+    ...(Array.isArray(m.media) ? m.media : []),
+  ];
   const out: Attachment[] = raw
-    .map((a) => ({
-      url: String(first(a.url, a.proxy_url, a.src, a.href) ?? ""),
-      name: first(str(a.filename), str(a.name)),
-      contentType: first(str(a.content_type), str(a.contentType), str(a.mime_type), str(a.type)),
-      width: a.width ? Number(a.width) : undefined,
-      height: a.height ? Number(a.height) : undefined,
-    }))
+    .map((a) => {
+      const video = str(a.video_url);
+      const url = String(first(a.url, a.proxy_url, a.src, a.href) ?? "");
+      return {
+        url,
+        name: first(str(a.file_name), str(a.filename), str(a.name)),
+        contentType: first(str(a.content_type), str(a.contentType), str(a.mime_type), typeof a.type === "string" && a.type.includes("/") ? a.type : undefined),
+        width: a.width ? Number(a.width) : undefined,
+        height: a.height ? Number(a.height) : undefined,
+        ...(video && !url ? { url: video, contentType: "video/mp4" } : {}),
+      };
+    })
     .filter((a) => a.url);
   if (typeof m.image_url === "string") out.push({ url: m.image_url, contentType: "image/*" });
-  return out;
+  // Link previews: images and videos (a video plays; a GIF-style video still shows its picture).
+  for (const e of Array.isArray(m.embeds) ? m.embeds : []) {
+    const url = str(e?.url);
+    const video = str(e?.video_url);
+    const type = String(e?.type ?? "");
+    // Only real video files play here (not, say, a YouTube player page).
+    if (video && /video/.test(type) && isVideoFileUrl(video)) out.push({ url: video, contentType: "video/mp4", poster: url, width: Number(e.width) || undefined, height: Number(e.height) || undefined });
+    else if (url && /image|gif/.test(type)) out.push({ url, contentType: "image/*", width: Number(e.width) || undefined, height: Number(e.height) || undefined });
+  }
+  // The same picture as both a link in the text and media: show it once.
+  const content = typeof m.content === "string" ? m.content : "";
+  const seen = new Set<string>();
+  return out.filter((a) => {
+    if (seen.has(a.url) || content.includes(a.url)) return false;
+    seen.add(a.url);
+    return true;
+  });
 }
 
 /** Turns a reaction's emoji field (string or {name, id, url}) into a key and optional image. */
 export function emojiOf(e: any): { emoji: string; imageUrl?: string } | null {
-  if (typeof e === "string" && e) return { emoji: e };
+  if (typeof e === "string" && e) {
+    // Custom emoji: "<:name:id>" or "name:id".
+    const c = e.match(/^<?a?:?([\w~-]+):(\d{5,})>?$/);
+    return c ? { emoji: e, imageUrl: `https://cdn.flackle.com/emojis/${c[2]}` } : { emoji: e };
+  }
   if (e && typeof e === "object") {
     const name = str(e.name ?? e.emoji ?? e.unicode ?? e.native);
     const id = str(e.id);
     if (!name && !id) return null;
-    const custom = !!id && !!e.url;
-    return { emoji: custom ? `${name ?? "emoji"}:${id}` : (name ?? id!), imageUrl: first(str(e.url), str(e.image_url)) };
+    const custom = !!id && (!!e.url || /^\d{5,}$/.test(id));
+    return {
+      emoji: custom ? `${name ?? "emoji"}:${id}` : (name ?? id!),
+      imageUrl: first(str(e.url), str(e.image_url), custom ? `https://cdn.flackle.com/emojis/${id}` : undefined),
+    };
   }
   return null;
 }

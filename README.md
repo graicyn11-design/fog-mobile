@@ -22,6 +22,8 @@ Every push to `main` builds both apps on GitHub and, if the Android build opens 
 - **Photos and files:** send from your library, the camera or Files, with a preview first and upload progress.
 - **Reactions:** quick reactions on long press, a full emoji picker, and tap a reaction to add or remove yours.
 - **Voice channels and calls:** see who's in each voice channel and join with one tap. Call anyone from a DM with the phone button. Incoming calls ring like a phone call: the ringtone and an Answer/Decline card in the app, and on Android a ringing call notification with Decline and Answer when the app is in the background. Echo and noise cancellation are always on for the mic. Mute, deafen and leave controls, speaking rings, and an in-call bar on every screen.
+- **Profiles and members:** tap anyone's picture or name for their profile: banner, online status (online, idle, do not disturb, offline), custom status, bio, roles and dates, with Message and Call buttons. Each channel has a member list (the people button) grouped by role, online and offline, like Discord. Names in chat are colored by role. DMs show the other person's online status.
+- **Videos, custom emoji and stickers:** videos play right in the chat with controls and full screen. GIF-style videos loop on their own. Flackle's custom and animated emoji show in messages and reactions (big when a message is only emoji), and your own emoji packs are in the composer's emoji tab. KLIPY stickers show without a box behind them.
 - **Server folders:** the server list matches Flackle's order and folders. Tap a folder to open or close it. Servers joined, left or moved on another device show up when you come back to the app.
 - **Notifications:**
   - banners while the app is open

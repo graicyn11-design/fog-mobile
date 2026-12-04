@@ -190,7 +190,7 @@ export function ExpressionSheet({
         </View>
         {visible ? (
           tab === "emoji" ? (
-            <EmojiGrid width={width} onPick={onEmoji} />
+            <EmojiGrid width={width} onPick={onEmoji} custom />
           ) : (
             <GifPanel
               width={width}

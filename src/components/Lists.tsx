@@ -14,7 +14,8 @@ import { previewOf } from "../lib/flackle/gifs";
 import { useTheme } from "../lib/theme/useTheme";
 import { shortStamp } from "../lib/util/format";
 import { useVoice } from "../lib/voice";
-import { Avatar, Badge, Button, EmptyState, Icon, Loading } from "./ui";
+import { usePeople } from "../lib/members";
+import { Avatar, Badge, Button, EmptyState, Icon, Loading, PresenceAvatar } from "./ui";
 
 /** Which server folders are open (kept between launches, like Discord). */
 const useOpenFolders = create<{ open: Record<string, boolean>; toggle(id: string): void }>()(
@@ -266,6 +267,8 @@ export function ConversationList({ onOpen, activeId }: { onOpen: (c: Conversatio
   const error = useChat((s) => s.conversationsError);
   const load = useChat((s) => s.loadConversations);
   const unread = useChat((s) => s.unread);
+  const me = useChat((s) => s.me);
+  const presence = usePeople((s) => s.presence);
   const clock24 = useSettings((s) => s.clock24);
   const [q, setQ] = useState("");
 
@@ -319,7 +322,14 @@ export function ConversationList({ onOpen, activeId }: { onOpen: (c: Conversatio
             })}
             accessibilityRole="button"
           >
-            <Avatar name={item.name} url={item.avatarUrl} size={48} />
+            {/* One-to-one DMs show the other person's online status. */}
+            <PresenceAvatar
+              name={item.name}
+              url={item.avatarUrl}
+              size={48}
+              ring={active ? t.c.surfaceAlt : t.c.surface}
+              presence={item.members.length === 2 ? presence[item.members.find((m) => m.id !== me?.id)?.id ?? ""] : undefined}
+            />
             <View style={{ flex: 1, minWidth: 0 }}>
               <View style={{ flexDirection: "row", alignItems: "baseline", gap: t.s(8) }}>
                 <Text style={{ flex: 1, color: t.c.text, fontSize: t.f(16), fontWeight: n ? "800" : "600" }} numberOfLines={1}>

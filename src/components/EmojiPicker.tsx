@@ -1,12 +1,14 @@
 // Emoji picker for reactions: recent picks first, then categories. Recents are remembered.
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { Image } from "expo-image";
 import { useEffect, useState } from "react";
 import { Modal, Pressable, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useTheme } from "../lib/theme/useTheme";
 import { pluginOn } from "../lib/fog";
+import { CUSTOM_EMOJI, emojiToken, emojiUrl, useCustomEmoji } from "../lib/customEmoji";
 
 export const QUICK = ["👍", "❤️", "😂", "😮", "😢", "🔥"];
 
@@ -30,9 +32,10 @@ export async function rememberEmoji(e: string) {
 }
 
 /** Scrollable emoji grid (recent first). Used by the reaction picker and the composer sheet. */
-export function EmojiGrid({ onPick, width }: { onPick: (e: string) => void; width: number }) {
+export function EmojiGrid({ onPick, width, custom = false }: { onPick: (e: string) => void; width: number; custom?: boolean }) {
   const t = useTheme();
   const [recent, setRecent] = useState<string[]>([]);
+  const mine = useCustomEmoji((s) => s.list);
 
   useEffect(() => {
     AsyncStorage.getItem(RECENT_KEY)
@@ -43,7 +46,15 @@ export function EmojiGrid({ onPick, width }: { onPick: (e: string) => void; widt
   // Cells fill the width: 8 per row on a phone, more on wider screens.
   const perRow = Math.max(8, Math.floor((width - 24) / 48));
   const cell = Math.floor((width - 24) / perRow);
-  const sections = [...(recent.length ? [["Recent", recent.join(" ")] as [string, string]] : []), ...CATEGORIES];
+  // Your Flackle emoji packs (in messages only; reactions use standard emoji).
+  const packs: [string, string][] = [];
+  if (custom) {
+    const byPack = new Map<string, string[]>();
+    for (const e of mine) byPack.set(e.pack, [...(byPack.get(e.pack) ?? []), emojiToken(e)]);
+    for (const [name, list] of byPack) packs.push([name, list.join(" ")]);
+  }
+  const recents = custom ? recent : recent.filter((e) => !CUSTOM_EMOJI.test(e));
+  const sections = [...(recents.length ? [["Recent", recents.join(" ")] as [string, string]] : []), ...packs, ...CATEGORIES];
 
   return (
     <ScrollView contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: t.s(16) }} keyboardShouldPersistTaps="handled">
@@ -61,11 +72,15 @@ export function EmojiGrid({ onPick, width }: { onPick: (e: string) => void; widt
                   onPick(e);
                 }}
                 style={({ pressed }) => ({ width: cell, height: cell, alignItems: "center", justifyContent: "center", borderRadius: 10, backgroundColor: pressed ? t.c.surfaceAlt : "transparent" })}
-                accessibilityLabel={e}
+                accessibilityLabel={e.match(CUSTOM_EMOJI)?.[1] ?? e}
               >
-                <Text style={{ fontSize: Math.min(30, cell * 0.62) }} allowFontScaling={false}>
-                  {e}
-                </Text>
+                {CUSTOM_EMOJI.test(e) ? (
+                  <Image source={{ uri: emojiUrl(e.match(CUSTOM_EMOJI)![2]) }} style={{ width: Math.min(32, cell * 0.66), height: Math.min(32, cell * 0.66) }} contentFit="contain" />
+                ) : (
+                  <Text style={{ fontSize: Math.min(30, cell * 0.62) }} allowFontScaling={false}>
+                    {e}
+                  </Text>
+                )}
               </Pressable>
             ))}
           </View>

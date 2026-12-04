@@ -57,7 +57,7 @@ export function normalizeGifs(json: any): Gif[] {
 
 /** Direct image/GIF links inside a message (shown inline instead of as text). */
 const MEDIA_URL =
-  /(https?:\/\/[^\s<>]+?\.(?:gif|png|jpe?g|webp)(?:\?[^\s<>]*)?)(?=[\s)]|$)|(https?:\/\/(?:media\d*\.giphy\.com|i\.giphy\.com|media\.tenor\.com|c\.tenor\.com|static\.klipy\.com|media\.klipy\.com)\/[^\s<>]+)|(data:image\/(?:gif|png|webp|jpeg);base64,[A-Za-z0-9+/=]+)/gi;
+  /(https?:\/\/[^\s<>]+?\.(?:gif|png|jpe?g|webp|mp4|webm|mov|m4v)(?:\?[^\s<>]*)?)(?=[\s)]|$)|(https?:\/\/(?:media\d*\.giphy\.com|i\.giphy\.com|media\.tenor\.com|c\.tenor\.com|static\.klipy\.com|media\.klipy\.com)\/[^\s<>]+)|(data:image\/(?:gif|png|webp|jpeg);base64,[A-Za-z0-9+/=]+)/gi;
 const GIPHY_PAGE = /^https?:\/\/(?:www\.)?giphy\.com\/gifs\/(?:[\w-]*-)?([A-Za-z0-9]+)\/?$/;
 
 export function mediaInText(content: string): { urls: string[]; onlyMedia: boolean } {
@@ -72,6 +72,7 @@ export function mediaInText(content: string): { urls: string[]; onlyMedia: boole
 /** Short text for list rows and notifications. */
 export function previewOf(content: string): string {
   const { onlyMedia, urls } = mediaInText(content);
-  if (onlyMedia) return /\.gif|giphy|tenor|klipy|image\/gif/i.test(urls[0]) ? "GIF" : "Photo";
-  return content;
+  if (onlyMedia) return /\.gif|giphy|tenor|klipy|image\/gif/i.test(urls[0]) ? "GIF" : /\.(mp4|webm|mov|m4v)(\?|$)/i.test(urls[0]) ? "Video" : "Photo";
+  // Custom emoji read as their name.
+  return content.replace(/<a?:([\w~-]+):\d+>/g, ":$1:");
 }

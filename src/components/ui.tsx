@@ -36,6 +36,47 @@ export function Avatar({ name, url, size = 40, square = false }: { name: string;
   );
 }
 
+/** Online status colors, like Discord. */
+export const PRESENCE_COLOR: Record<string, string> = { online: "#23a55a", idle: "#f0b232", dnd: "#f23f43", offline: "#80848e" };
+
+/** A small status dot: green online, yellow moon idle, red do-not-disturb, grey ring offline. */
+export function PresenceDot({ presence, size, ring }: { presence?: string; size: number; ring: string }) {
+  if (!presence) return null;
+  const color = PRESENCE_COLOR[presence] ?? PRESENCE_COLOR.offline;
+  const border = Math.max(2, Math.round(size * 0.18));
+  const d = size - border * 2; // the colored dot inside the ring
+  return (
+    <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: ring, alignItems: "center", justifyContent: "center" }}>
+      <View style={{ width: d, height: d, borderRadius: d / 2, backgroundColor: color, alignItems: "center", justifyContent: "center", overflow: "hidden" }}>
+        {presence === "idle" ? (
+          // A crescent moon: a ring-colored bite out of the top left.
+          <View style={{ position: "absolute", width: d * 0.62, height: d * 0.62, borderRadius: d, backgroundColor: ring, top: -d * 0.08, left: -d * 0.08 }} />
+        ) : presence === "dnd" ? (
+          <View style={{ width: d * 0.62, height: Math.max(2, d * 0.22), borderRadius: 2, backgroundColor: ring }} />
+        ) : presence === "offline" ? (
+          <View style={{ width: d * 0.5, height: d * 0.5, borderRadius: d, backgroundColor: ring }} />
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
+/** An avatar with its online status in the corner. */
+export function PresenceAvatar({ name, url, size = 40, presence, ring }: { name: string; url?: string; size?: number; presence?: string; ring: string }) {
+  const t = useTheme();
+  const dot = Math.max(14, t.s(size) * 0.4);
+  return (
+    <View style={{ width: t.s(size), height: t.s(size) }}>
+      <Avatar name={name} url={url} size={size} />
+      {presence ? (
+        <View style={{ position: "absolute", right: -dot * 0.12, bottom: -dot * 0.12 }}>
+          <PresenceDot presence={presence} size={dot} ring={ring} />
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
 /** The app icon (same artwork as the launcher icon). */
 export function AppIcon({ size = 64 }: { size?: number }) {
   const t = useTheme();

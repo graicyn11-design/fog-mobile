@@ -14,6 +14,8 @@ import { InviteCard } from "./InviteCard";
 import { inviteCodesIn } from "../lib/invites";
 import { useImageViewer } from "./ImageViewer";
 import { MessageText } from "./MessageText";
+import { VideoAttachment } from "./VideoAttachment";
+import { isVideoFileUrl } from "../lib/flackle/normalize";
 import { Avatar, Icon } from "./ui";
 
 export interface RowFlags {
@@ -22,6 +24,8 @@ export interface RowFlags {
   mentionsMe: boolean;
   /** Briefly lit up after jumping to it from a reply. */
   highlight?: boolean;
+  /** The author's role color in this server. */
+  nameColor?: string;
 }
 
 function Progress({ value, t }: { value: number; t: Theme }) {
@@ -95,10 +99,19 @@ function MediaChip({ label, t, onPress }: { label: string; t: Theme; onPress: ()
 
 /** An image or GIF linked in the message text, shown inline at its own shape. */
 function InlineMedia({ url, t, maxWidth, look }: { url: string; t: Theme; maxWidth: number; look: MediaLook }) {
-  const [ratio, setRatio] = useState(4 / 3);
+  if (isVideoFileUrl(url)) return <VideoAttachment url={url} t={t} maxWidth={maxWidth} radius={look.radius} hidden={look.hidden} />;
+  return <InlineImage url={url} t={t} maxWidth={maxWidth} look={look} />;
+}
+
+/** KLIPY stickers: see-through pictures, shown smaller and without a box behind them. */
+const isSticker = (url: string) => /klipy\.com\/.+\.(webp|png)(\?|$)/i.test(url) || /\/stickers?\//i.test(url);
+
+function InlineImage({ url, t, maxWidth, look }: { url: string; t: Theme; maxWidth: number; look: MediaLook }) {
+  const sticker = isSticker(url);
+  const [ratio, setRatio] = useState(sticker ? 1 : 4 / 3);
   const [size, setSize] = useState<{ w?: number; h?: number }>({});
   const [revealed, setRevealed] = useState(!look.blur);
-  const w = Math.min(maxWidth, 300);
+  const w = Math.min(maxWidth, sticker ? t.s(160) : 300);
   const open = useImageViewer((s) => s.open);
   const gif = isGifUrl(url);
   if (look.hidden) return <MediaChip label={gif ? "GIF" : "Image"} t={t} onPress={() => open(url)} />;
@@ -118,10 +131,10 @@ function InlineMedia({ url, t, maxWidth, look }: { url: string; t: Theme; maxWid
           setRatio(e.source.width / e.source.height);
           setSize({ w: e.source.width, h: e.source.height });
         }}
-        style={{ width: w, height: Math.min(w / ratio, w * 1.4), borderRadius: look.radius ?? t.s(10), backgroundColor: t.c.surfaceAlt }}
-        contentFit="cover"
+        style={{ width: w, height: Math.min(w / ratio, w * 1.4), borderRadius: sticker ? 0 : look.radius ?? t.s(10), backgroundColor: sticker ? "transparent" : t.c.surfaceAlt }}
+        contentFit={sticker ? "contain" : "cover"}
         transition={look.noFade ? 0 : 120}
-        accessibilityLabel="GIF"
+        accessibilityLabel={sticker ? "Sticker" : gif ? "GIF" : "Image"}
       />
       {look.paused && gif && revealed ? (
         <View pointerEvents="none" style={{ position: "absolute", left: 8, bottom: 8, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6, backgroundColor: "rgba(0,0,0,0.6)" }}>
@@ -140,6 +153,10 @@ function AttachmentView({ a, t, maxWidth, look }: { a: Attachment; t: Theme; max
   const openViewer = useImageViewer((s) => s.open);
   const isImage = (a.contentType ?? "").startsWith("image") || /\.(png|jpe?g|gif|webp|avif|heic)(\?|$)/i.test(a.url);
   const uploading = a.progress !== undefined && a.progress < 1;
+  const isVideo = (a.contentType ?? "").startsWith("video") || isVideoFileUrl(a.url);
+  if (isVideo && !uploading && !/^(file|content|ph|blob):/.test(a.url)) {
+    return <VideoAttachment url={a.url} poster={a.poster} name={a.name} width={a.width} height={a.height} t={t} maxWidth={maxWidth} radius={look.radius} hidden={look.hidden} />;
+  }
   if (!isImage) {
     return (
       <Pressable
@@ -214,7 +231,7 @@ function ReplyHeader({ m, t, gutter, onJump, hideNames, hideFaces }: { m: Messag
 }
 
 export const MessageRow = memo(function MessageRow({
-  m, flags, t, myName, onLongPress, onPressFailed, onToggleReaction, onAddReaction, onJumpTo, onDoubleTap,
+  m, flags, t, myName, onLongPress, onPressFailed, onToggleReaction, onAddReaction, onJumpTo, onDoubleTap, onPressAuthor,
 }: {
   m: Message;
   flags: RowFlags;
@@ -227,6 +244,8 @@ export const MessageRow = memo(function MessageRow({
   onJumpTo?: (messageId: string) => void;
   /** Fog Client: Double-Tap Actions. */
   onDoubleTap?: (m: Message) => void;
+  /** Tap on the avatar or name: their profile. */
+  onPressAuthor?: (m: Message) => void;
 }) {
   const clock24 = useSettings((s) => s.clock24);
   const showAvatars = useSettings((s) => s.showAvatars);
@@ -309,7 +328,9 @@ export const MessageRow = memo(function MessageRow({
           {showAvatars ? (
             <View style={{ width: gutter }}>
               {flags.groupStart || m.replyTo ? (
-                <Avatar name={hideFaces ? "?" : m.author.displayName} url={hideFaces ? undefined : m.author.avatarUrl} size={avatarSize} />
+                <Pressable onPress={onPressAuthor ? () => onPressAuthor(m) : undefined} hitSlop={4} accessibilityRole="button" accessibilityLabel={`${name}'s profile`}>
+                  <Avatar name={hideFaces ? "?" : m.author.displayName} url={hideFaces ? undefined : m.author.avatarUrl} size={avatarSize} />
+                </Pressable>
               ) : fog.timestampStyle ? (
                 <Text style={{ color: o("timestampStyle", "color", "") || t.c.textFaint, fontSize: t.f(9.5), marginTop: t.s(4) }} numberOfLines={1}>
                   {timeOf(m.createdAt, clock24, seconds).replace(/ (AM|PM)$/, "")}
@@ -320,7 +341,11 @@ export const MessageRow = memo(function MessageRow({
           <View style={{ flex: 1, minWidth: 0, maxWidth: fog.readingWidth ? Number(o("readingWidth", "width", 720)) : undefined }}>
             {flags.groupStart || m.replyTo ? (
               <View style={{ flexDirection: "row", alignItems: "baseline", gap: t.s(8), marginBottom: t.s(1) }}>
-                <Text style={{ color: hideNames ? t.c.textFaint : t.c.text, fontWeight: "700", fontSize: t.f(15, true), flexShrink: 1 }} numberOfLines={1}>
+                <Text
+                  onPress={onPressAuthor ? () => onPressAuthor(m) : undefined}
+                  style={{ color: hideNames ? t.c.textFaint : flags.nameColor ?? t.c.text, fontWeight: "700", fontSize: t.f(15, true), flexShrink: 1 }}
+                  numberOfLines={1}
+                >
                   {name}
                 </Text>
                 <Text style={{ color: (fog.timestampStyle && o("timestampStyle", "color", "")) || t.c.textFaint, fontSize: t.f(11.5) }}>{timeOf(m.createdAt, clock24, seconds)}</Text>

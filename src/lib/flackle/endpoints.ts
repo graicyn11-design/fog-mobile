@@ -35,6 +35,18 @@ export const paths = {
   gifConfig: "/api/gifs",
   /** { folders: [{ id, name, color, emoji, position, rail_position }], server_settings: [{ server_id, folder_id, position, … }] }. CONFIRMED */
   serverSettings: "/api/servers/@me/settings",
+  /** { can_view_role_permissions, roles: [{ id, name, color, position, hoist, is_everyone, icon_url }] }. CONFIRMED */
+  roles: (serverId: string) => `/api/servers/${serverId}/roles`,
+  /** { members: [{ user, nickname, role_ids, presence, joined_at }] }, 50 at most per page. CONFIRMED */
+  members: (serverId: string, offset: number) => `/api/servers/${serverId}/members?limit=50&offset=${offset}`,
+  /** { joined_at, user, role_ids?, nickname? }. CONFIRMED */
+  member: (serverId: string, userId: string) => `/api/servers/${serverId}/members/${userId}`,
+  /** { members, roles, sections: [{ key, label, count, member_ids, role_id? }], total }. CONFIRMED */
+  memberList: (serverId: string, channelId: string) => `/api/servers/${serverId}/channels/${channelId}/member-list-snapshot?locale=en`,
+  /** POST { member_ids: [userId] } starts a DM (Flackle's createDM). */
+  createDm: "/api/conversations",
+  /** { packs: [{ id, name, emojis: [{ id, name, url }] }], favourites }. CONFIRMED */
+  emoji: "/api/emoji",
   /** { channels: [{ server_id, channel_id, unread_count, mention_count, … }] }. CONFIRMED */
   unreadSummary: "/api/servers/@me/unread-summary",
 };

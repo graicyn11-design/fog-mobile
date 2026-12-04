@@ -8,10 +8,13 @@ import { InAppBanner, NotificationRouter } from "../components/Banner";
 import { SocketHost } from "../components/SocketHost";
 import { FogDim } from "../components/FogDim";
 import { ImageViewer } from "../components/ImageViewer";
+import { ProfileSheet } from "../components/ProfileSheet";
 import { IncomingCallCard, VoiceHost } from "../components/Voice";
 import { useAuth } from "../lib/auth";
 import "../lib/backgroundCheck"; // defines the background task at startup, as required
 import "../lib/ringing"; // rings for incoming calls
+import "../lib/members"; // online status and profile updates
+import "../lib/customEmoji"; // your custom emoji packs
 import { useSettings } from "../lib/settings";
 import { useTheme } from "../lib/theme/useTheme";
 import { useToast } from "../lib/toast";
@@ -78,6 +81,7 @@ export default function RootLayout() {
         <Stack.Screen name="(tabs)" options={{ headerShown: false, animation: "fade" }} />
         <Stack.Screen name="channel/[serverId]/[channelId]" options={{ title: "" }} />
         <Stack.Screen name="dm/[id]" options={{ title: "" }} />
+        <Stack.Screen name="members/[serverId]/[channelId]" options={{ title: "Members" }} />
         <Stack.Screen name="diagnostics" options={{ title: "Diagnostics" }} />
         <Stack.Screen name="teach" options={{ title: "Set up features", presentation: "modal" }} />
         <Stack.Screen name="voice/[serverId]/[channelId]" options={{ title: "Voice" }} />
@@ -87,6 +91,7 @@ export default function RootLayout() {
       <InAppBanner />
       <IncomingCallCard />
       <ImageViewer />
+      <ProfileSheet />
       <FogDim />
       {Platform.OS !== "web" ? <NotificationRouter /> : null}
       <Toast />

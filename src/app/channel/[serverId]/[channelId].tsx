@@ -1,5 +1,5 @@
-import { Stack, useLocalSearchParams } from "expo-router";
-import { Text, View } from "react-native";
+import { Stack, router, useLocalSearchParams } from "expo-router";
+import { Pressable, Text, View } from "react-native";
 
 import { ChatView } from "../../../components/ChatView";
 import { Icon } from "../../../components/ui";
@@ -31,6 +31,17 @@ export default function ChannelScreen() {
                 </Text>
               ) : null}
             </View>
+          ),
+          headerRight: () => (
+            <Pressable
+              onPress={() => router.push({ pathname: "/members/[serverId]/[channelId]", params: { serverId, channelId } })}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel="Members"
+              style={{ paddingHorizontal: t.s(4) }}
+            >
+              <Icon name="people" size={22} color={t.c.textMuted} />
+            </Pressable>
           ),
         }}
       />

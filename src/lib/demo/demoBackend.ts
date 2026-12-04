@@ -3,7 +3,7 @@
 // paths (acks, edits, deletes, typing) get exercised too.
 
 import { frames } from "../flackle/endpoints";
-import type { Backend, Channel, ChannelUnread, ConnectionState, Conversation, Frame, Gif, Id, InviteInfo, LocalFile, MediaRef, Message, MessagePage, Scope, Server, Uploaded, User } from "../flackle/types";
+import type { Backend, Channel, ChannelUnread, ConnectionState, Conversation, Frame, Gif, Id, InviteInfo, LocalFile, Member, MemberList, MediaRef, Message, MessagePage, Presence, Role, Scope, Server, Uploaded, User } from "../flackle/types";
 import { DEMO_GIFS } from "./demoGifs";
 import { scopeKey } from "../flackle/types";
 
@@ -14,6 +14,22 @@ const people: User[] = [
   { id: "1003", username: "tovah", displayName: "Tovah" },
   { id: "1004", username: "ezra_q", displayName: "Ezra" },
   { id: "1005", username: "pip", displayName: "Pip" },
+];
+
+// Roles and members for the demo's first server, so role colors, profiles and the member list show.
+const demoRoles: Role[] = [
+  { id: "r0", name: "@everyone", position: 0, hoist: false, everyone: true },
+  { id: "r1", name: "Regulars", color: "#5dade2", position: 1, hoist: false, everyone: false },
+  { id: "r2", name: "Night Shift", color: "#af7ac5", position: 2, hoist: true, everyone: false },
+  { id: "r3", name: "Owl in Chief", color: "#f5b041", position: 3, hoist: true, everyone: false },
+];
+const demoMembers: Member[] = [
+  { user: { ...me, status: "trying the demo" }, roleIds: ["r1"], presence: "online", joinedAt: Date.UTC(2025, 9, 2) },
+  { user: { ...people[0], status: "coding till sunrise 🌙", createdAt: Date.UTC(2023, 1, 14) }, roleIds: ["r3", "r1"], presence: "online", joinedAt: Date.UTC(2024, 0, 3) },
+  { user: { ...people[1], status: "sketching", createdAt: Date.UTC(2024, 4, 1) }, roleIds: ["r2"], presence: "idle", joinedAt: Date.UTC(2024, 6, 9) },
+  { user: { ...people[2], createdAt: Date.UTC(2022, 10, 20) }, roleIds: ["r1"], presence: "dnd", joinedAt: Date.UTC(2024, 2, 30) },
+  { user: { ...people[3] }, roleIds: [], presence: "offline", joinedAt: Date.UTC(2025, 1, 11) },
+  { user: { ...people[4], status: "brb snacks" }, roleIds: ["r2", "r1"], presence: "online", joinedAt: Date.UTC(2024, 8, 17) },
 ];
 
 const servers: Server[] = [
@@ -71,6 +87,8 @@ const SCRIPT: Record<string, [number, string][]> = {
   "c:2002:3101": [
     [2, "new pixel piece: a lighthouse in 32×32, took way too long on the waves"],
     [1, "the waves are SO good"],
+    [2, "timelapse of it https://cdn.flackle.com/demo/lighthouse-timelapse.mp4"],
+    [3, "<:pixelheart:381781416993624064> <:pixelheart:381781416993624064>"],
   ],
   "c:2003:3201": [[4, "saturday: ridge loop, 9 miles, leaving 7:30. who's in?"], [0, "in!"], [5, "in if there are snacks"]],
   "d:4001": [
@@ -173,6 +191,42 @@ export class DemoBackend implements Backend {
   }
 
   markRead(_scope: Scope, _messageId: Id) {}
+
+  async roles(serverId: Id): Promise<Role[]> {
+    return serverId === "2001" ? demoRoles : [];
+  }
+
+  async memberList(serverId: Id, _channelId: Id): Promise<MemberList> {
+    if (serverId !== "2001") return { sections: [], members: [], roles: [], total: 0 };
+    const online = (p?: Presence) => p && p !== "offline";
+    const hoisted = (m: Member) => demoRoles.filter((r) => r.hoist && m.roleIds.includes(r.id)).sort((a, b) => b.position - a.position)[0];
+    const sections: MemberList["sections"] = [];
+    for (const r of [...demoRoles].filter((x) => x.hoist).sort((a, b) => b.position - a.position)) {
+      const ids = demoMembers.filter((m) => online(m.presence) && hoisted(m)?.id === r.id).map((m) => m.user.id);
+      if (ids.length) sections.push({ key: `role:${r.id}`, label: r.name, count: ids.length, memberIds: ids, roleId: r.id });
+    }
+    const rest = demoMembers.filter((m) => online(m.presence) && !hoisted(m)).map((m) => m.user.id);
+    sections.push({ key: "online", label: "Online", count: rest.length, memberIds: rest });
+    const off = demoMembers.filter((m) => !online(m.presence)).map((m) => m.user.id);
+    sections.push({ key: "offline", label: "Offline", count: off.length, memberIds: off });
+    return { sections, members: demoMembers, roles: demoRoles, total: demoMembers.length };
+  }
+
+  async members(serverId: Id, offset: number): Promise<Member[]> {
+    return serverId === "2001" ? demoMembers.slice(offset, offset + 50) : [];
+  }
+
+  async member(serverId: Id, userId: Id): Promise<Member | null> {
+    return serverId === "2001" ? demoMembers.find((m) => m.user.id === userId) ?? null : null;
+  }
+
+  async openDm(userId: Id): Promise<Id> {
+    return conversations.find((c) => c.members.length === 2 && c.members.some((u) => u.id === userId))?.id ?? "4001";
+  }
+
+  async customEmojis() {
+    return [];
+  }
 
   async serverLayout() {
     // A folder like the ones people make on Flackle, so the demo shows it.

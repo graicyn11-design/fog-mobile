@@ -10,6 +10,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { scopeKey, type Message, type Scope } from "../lib/flackle/types";
 import { useFog } from "../lib/fog";
+import { roleColorOf, usePeople } from "../lib/members";
 import { useSavedGifs } from "../lib/savedGifs";
 import { useSettings } from "../lib/settings";
 import { useChat } from "../lib/store";
@@ -21,6 +22,7 @@ import { useKeyboardInset } from "../lib/useKeyboardInset";
 import { Composer, type ComposerMode } from "./Composer";
 import { EmojiPicker, QUICK, rememberEmoji } from "./EmojiPicker";
 import { MessageRow, type RowFlags } from "./MessageRow";
+import { useProfile } from "./ProfileSheet";
 import { Sheet, type SheetAction } from "./Sheet";
 import { ConnectionBanner, TypingRow } from "./StatusRows";
 import { VoiceBar } from "./Voice";
@@ -73,6 +75,18 @@ export function ChatView({ scope, title, startLabel, atScreenBottom = true }: { 
   const messages = chat?.messages ?? [];
   const myName = me?.username;
 
+  // Role colors (and profiles) in server channels: the member list, then anyone else who talks.
+  const serverId = scope.kind === "channel" ? scope.serverId : undefined;
+  const people = usePeople((s) => (serverId ? s.byServer[serverId] : undefined));
+  useEffect(() => {
+    if (scope.kind === "channel" && !usePeople.getState().byServer[scope.serverId]?.list) void usePeople.getState().loadList(scope.serverId, scope.channelId);
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (serverId && messages.length) usePeople.getState().want(serverId, [...new Set(messages.map((m) => m.author.id))]);
+  }, [serverId, messages]);
+  const showProfile = useProfile((s) => s.show);
+  const onPressAuthor = useCallback((m: Message) => showProfile({ userId: m.author.id, serverId, user: m.author }), [showProfile, serverId]);
+
   // Newest first for the inverted list, with grouping flags worked out against the previous
   // message in time order.
   const rows = useMemo(() => {
@@ -86,10 +100,10 @@ export function ChatView({ scope, title, startLabel, atScreenBottom = true }: { 
       const mentionsMe =
         !fromMe &&
         ((!!myName && new RegExp(`@${myName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(m.content)) || (!!me && m.replyTo?.authorId === me.id));
-      out.push({ m, flags: { groupStart, dayBreak, mentionsMe, highlight: m.id === flashId } });
+      out.push({ m, flags: { groupStart, dayBreak, mentionsMe, highlight: m.id === flashId, nameColor: roleColorOf(people, m.author.id) } });
     }
     return out;
-  }, [messages, myName, me, flashId]);
+  }, [messages, myName, me, flashId, people]);
 
   // Tapping a reply's preview scrolls to the original message, loading older messages until it's
   // found, and lights it up for a moment.
@@ -241,6 +255,7 @@ export function ChatView({ scope, title, startLabel, atScreenBottom = true }: { 
               onToggleReaction={onToggleReaction}
               onAddReaction={onAddReaction}
               onJumpTo={jumpTo}
+              onPressAuthor={onPressAuthor}
               onDoubleTap={doubleTapOn ? onDoubleTap : undefined}
             />
           )}

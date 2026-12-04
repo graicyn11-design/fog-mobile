@@ -6,7 +6,7 @@ import { beforeQuery, firstPageQuery, frames, HISTORY_PAGE_SIZE, paths } from ".
 import { LiveTransport } from "./pageSocket";
 import { liveGifs } from "./gifs";
 import { fillPath, uploadProtocol } from "./learned";
-import { compareIds, listFrom, toChannel, toConversation, toMessage, toServer, toUploaded, toUser } from "./normalize";
+import { compareIds, listFrom, toChannel, toConversation, toMember, toMessage, toRole, toServer, toUploaded, toUser } from "./normalize";
 import { HttpError, Rest } from "./rest";
 import type { Session } from "./session";
 import {
@@ -15,6 +15,9 @@ import {
   type Channel,
   type ChannelUnread,
   type ConnectionState,
+  type Member,
+  type MemberList,
+  type Role,
   type ServerLayout,
   type Frame,
   type Gif,
@@ -158,6 +161,55 @@ export class LiveBackend implements Backend {
       placement[String(s.server_id)] = { folderId: s.folder_id ? String(s.folder_id) : undefined, position: Number(s.position ?? 0) || 0 };
     }
     return { folders, placement };
+  }
+
+  async roles(serverId: Id): Promise<Role[]> {
+    return listFrom(await this.rest.request(paths.roles(serverId)), "roles").map(toRole);
+  }
+
+  async memberList(serverId: Id, channelId: Id): Promise<MemberList> {
+    const json: any = await this.rest.request(paths.memberList(serverId, channelId));
+    return {
+      members: listFrom(json, "members").map(toMember),
+      roles: listFrom(json, "roles").map(toRole),
+      sections: (Array.isArray(json?.sections) ? json.sections : []).map((s: any) => ({
+        key: String(s.key ?? s.label ?? ""),
+        label: String(s.label ?? s.key ?? ""),
+        count: Number(s.count ?? 0) || 0,
+        memberIds: Array.isArray(s.member_ids) ? s.member_ids.map(String) : [],
+        roleId: s.role_id != null ? String(s.role_id) : undefined,
+      })),
+      total: Number(json?.total ?? 0) || 0,
+    };
+  }
+
+  async members(serverId: Id, offset: number): Promise<Member[]> {
+    return listFrom(await this.rest.request(paths.members(serverId, offset)), "members").map(toMember);
+  }
+
+  async member(serverId: Id, userId: Id): Promise<Member | null> {
+    try {
+      const json: any = await this.rest.request(paths.member(serverId, userId));
+      return json && (json.user || json.id) ? toMember(json.member ?? json) : null;
+    } catch {
+      return null; // not in the server any more
+    }
+  }
+
+  async openDm(userId: Id): Promise<Id> {
+    const json: any = await this.rest.request(paths.createDm, { method: "POST", body: JSON.stringify({ member_ids: [userId] }) });
+    const id = json?.id ?? json?.conversation?.id ?? json?.conversation_id;
+    if (id == null) throw new Error("Flackle didn't open the DM");
+    return String(id);
+  }
+
+  async customEmojis() {
+    const json: any = await this.rest.request(paths.emoji);
+    const out: { id: Id; name: string; url: string; pack: string }[] = [];
+    for (const p of Array.isArray(json?.packs) ? json.packs : [])
+      for (const e of Array.isArray(p?.emojis) ? p.emojis : [])
+        if (e?.id != null && e?.url) out.push({ id: String(e.id), name: String(e.name ?? "emoji"), url: String(e.url), pack: String(p.name ?? "Emoji") });
+    return out;
   }
 
   async unreadChannels(): Promise<ChannelUnread[]> {

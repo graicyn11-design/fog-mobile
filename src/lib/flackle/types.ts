@@ -8,6 +8,43 @@ export interface User {
   username: string;
   displayName: string;
   avatarUrl?: string;
+  bannerUrl?: string;
+  /** Custom status text, when set. */
+  status?: string;
+  /** When the account was made. */
+  createdAt?: number;
+}
+
+/** online, idle, dnd (do not disturb) or offline. */
+export type Presence = "online" | "idle" | "dnd" | "offline";
+
+export interface Role {
+  id: Id;
+  name: string;
+  /** "#rrggbb", or undefined for roles without a color. */
+  color?: string;
+  /** Higher is more important (shown first, and its color wins). */
+  position: number;
+  /** Members with it are listed under it in the member list. */
+  hoist: boolean;
+  iconUrl?: string;
+  everyone: boolean;
+}
+
+export interface Member {
+  user: User;
+  nickname?: string;
+  roleIds: Id[];
+  presence?: Presence;
+  joinedAt?: number;
+}
+
+/** The member list for a channel, grouped like Discord: hoisted roles, then online, then offline. */
+export interface MemberList {
+  sections: { key: string; label: string; count: number; memberIds: Id[]; roleId?: Id }[];
+  members: Member[];
+  roles: Role[];
+  total: number;
 }
 
 export interface Server {
@@ -75,6 +112,8 @@ export interface Attachment {
   height?: number;
   /** Upload progress 0..1 while a local file is being sent. */
   progress?: number;
+  /** For videos: a still picture to show before it plays. */
+  poster?: string;
 }
 
 /** A file picked on the phone, not uploaded yet. */
@@ -240,6 +279,18 @@ export interface Backend {
   markRead(scope: Scope, messageId: Id): void;
   /** Folders and the order of servers, if the backend knows them. */
   serverLayout?(): Promise<ServerLayout>;
+  /** Roles of a server, for role colors. */
+  roles?(serverId: Id): Promise<Role[]>;
+  /** The member list shown next to a channel. */
+  memberList?(serverId: Id, channelId: Id): Promise<MemberList>;
+  /** More members, 50 at a time. */
+  members?(serverId: Id, offset: number): Promise<Member[]>;
+  /** One member (roles, nickname), for people not in the loaded list. */
+  member?(serverId: Id, userId: Id): Promise<Member | null>;
+  /** Opens (or starts) a DM with someone; returns the conversation id. */
+  openDm?(userId: Id): Promise<Id>;
+  /** Your custom emoji packs: id → image URL and name. */
+  customEmojis?(): Promise<{ id: Id; name: string; url: string; pack: string }[]>;
   /** Server channels with unread messages or mentions. */
   unreadChannels(): Promise<ChannelUnread[]>;
   react(scope: Scope, messageId: Id, emoji: string, on: boolean): Promise<void>;

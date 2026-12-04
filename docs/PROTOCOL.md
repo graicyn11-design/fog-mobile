@@ -30,6 +30,15 @@ These notes come from Fog Client's injected scripts (`core.js`, `message-logger.
   - The server sends `hello` first, with `v`, `session_id`, `presences`, `activities`, `queued_sends`, `released_sends`.
   - Send `subscribe_servers { server_ids }` after opening, or server channel events don't arrive.
 - **Server list:** `GET /api/servers/@me/settings` → `{ folders: [{ id, name, color, emoji, position, rail_position }], server_settings: [{ server_id, folder_id, position, notification_level, muted_until, … }] }`. Servers outside folders are ordered by `position`, and folders by `rail_position`, in the same list. `server_rail_updated` arrives when that changes.
+- **People:**
+  - Roles: `GET /api/servers/{id}/roles` → `{ roles: [{ id, name, color "#rrggbb", position (higher wins), hoist, is_everyone, icon_url }] }`.
+  - Members: `GET /api/servers/{id}/members?limit=50&offset=N` (50 at most) → `{ members: [{ user, nickname, role_ids, presence, joined_at }] }`; one member: `GET /api/servers/{id}/members/{userId}`.
+  - Member list: `GET /api/servers/{s}/channels/{c}/member-list-snapshot?locale=en` → `{ members, roles, sections: [{ key, label, count, member_ids, role_id? }], total }`.
+  - Friends: `GET /api/friends` → `[{ id, username, display_name, avatar_url, banner_url, status, is_online, custom_status, dm_conversation_id }]`.
+  - Live: `presence_update { user_id, status }`, `user_update { user_id, display_name, avatar_url, banner_url, custom_status, bio, … }`.
+  - Profile card: `GET /api/users/{id}/card?server_id=` (answered 500 when tried; the app uses it when it works). Start a DM: `POST /api/conversations { member_ids: [userId] }`.
+- **Custom emoji:** written `<:name:id>` in text; the picture is `https://cdn.flackle.com/emojis/{id}`. Your packs: `GET /api/emoji` → `{ packs: [{ id, name, emojis: [{ id, name, url }] }], favourites }`.
+- **Messages** also carry `embeds: [{ type, url, video_url, width, height }]`, `media`, `mention_ids` and `mention_everyone`. Video attachments are `video/mp4` or `video/quicktime`.
 - **Calls:** `call_ring { conversation_id, initiator, participants, video, expires_in_ms }` and `call_ring_cancel`. Decline is `POST /api/conversations/{id}/voice/decline`. Flackle's default voice settings have `echoCancellation: false`; the app forces it on.
 - **Read state:**
   - DMs: conversations carry `unread_count`, which is left out when it's 0.
