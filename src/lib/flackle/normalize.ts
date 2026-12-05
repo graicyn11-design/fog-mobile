@@ -116,6 +116,9 @@ export function toChannel(c: J, serverId: string): Channel {
     parentId: first(str(c.parent_id), str(c.category_id), str(c.parentId)),
     position: Number(first(c.position, c.order, c.sort, 0)),
     topic: first(str(c.topic), str(c.description)),
+    icon: str(c.icon),
+    iconColor: str(c.icon_color),
+    slowmode: c.slowmode_seconds != null ? Number(c.slowmode_seconds) || 0 : undefined,
   };
 }
 

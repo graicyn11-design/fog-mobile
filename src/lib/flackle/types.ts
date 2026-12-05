@@ -86,6 +86,11 @@ export interface Channel {
   parentId?: Id;
   position: number;
   topic?: string;
+  /** Flackle's channel icon (a Heroicons name like "FireIcon") and its color. */
+  icon?: string;
+  iconColor?: string;
+  /** Seconds between messages for each person (0 = off). */
+  slowmode?: number;
 }
 
 export interface Conversation {

@@ -46,6 +46,16 @@ Every push to `main` builds both apps on GitHub and, if the Android build opens 
   - transfer ownership, audit log, bans, lifts
   - stats channels: members and online now, activity history, active users, the activity calendar and the message punch card
   - in voice, tap someone to mute or deafen them for everyone, move them or disconnect them (with the permissions)
+- **Also from Flackle (build 19):**
+  - Password and security: change password or email, two-factor login with your authenticator app (and backup codes), the devices you're signed in on (sign them out), and security events
+  - per-channel and per-category permissions (allow, deny or leave to roles, per role or member; channels can sync with their category)
+  - reorder channels, categories and roles; channel icons, icon colors and slowmode; category pictures
+  - server emoji packs (make, rename, delete, add and remove emoji) and personal packs
+  - delete the last 10 to 100 messages in a channel; the role lifters get; the invite page's look
+  - View Reactions (who reacted), save someone's photo or video to your saved media, search filters (from, mentions, has, before, after, pinned)
+  - group DMs: rename, change the picture, add or remove people
+  - in calls: each person's volume just for you, Mute for me, and screen share volume
+  - closed-beta invite codes; Copy profile link
 - **Messages:** Mark unread, Copy message link and Report message in the long-press menu. Full markdown: `#` headings, `-#` small text, `>` and `>>>` quotes, ` ``` ` code blocks, bullet and numbered lists, `||spoilers||`, `__underline__`, `***bold italic***` and `[masked links](https://…)`. React with your custom emoji and favorites. Channel mentions (`<#channel>`), people (`<@user>`), roles (`<@&role>`) and flackle.com channel or message links show as tappable names, like Discord. Links get previews under the message (title, description, picture), and YouTube links play right in the chat.
 - **Your account (You tab):**
   - profile cards: banner, card colors, and the cards on your profile (about me with text, headings, links, pictures and socials; notes, sections, links, pictures, music, games, local time, weather)

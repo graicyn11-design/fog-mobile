@@ -22,7 +22,9 @@ import { useKeyboardInset } from "../lib/useKeyboardInset";
 import { messageLink, useJump } from "../lib/nav";
 import { useFriends } from "../lib/social";
 import { setPinned } from "../lib/social";
-import { can, loadPerms, PERM, usePerms } from "../lib/extras";
+import { can, loadPerms, PERM, saveMediaUrl, usePerms } from "../lib/extras";
+import { mediaInText } from "../lib/flackle/gifParse";
+import { ReactionList } from "./ReactionList";
 import { router } from "expo-router";
 import { Composer, type ComposerMode } from "./Composer";
 import { EmojiPicker, QUICK, rememberEmoji } from "./EmojiPicker";
@@ -103,6 +105,7 @@ export function ChatView({ scope, title, startLabel, atScreenBottom = true }: { 
   const blockedIds = useFriends((s) => s.blocked);
   const blockedMode = useSettings((s) => s.blockedMessages);
   const [revealed, setRevealed] = useState<Record<string, boolean>>({});
+  const [reactionsFor, setReactionsFor] = useState<Message | null>(null);
   const rows = useMemo(() => {
     const out: { m: Message; flags: RowFlags; blocked?: boolean }[] = [];
     const blocked = new Set(blockedMode === "normal" ? [] : blockedIds.map((u) => u.id));
@@ -251,6 +254,17 @@ export function ChatView({ scope, title, startLabel, atScreenBottom = true }: { 
               .catch(() => toast(`Couldn't ${m.pinned ? "unpin" : "pin"} it. You may not have permission.`)),
         });
       if (!isPendingId(m.id)) actions.push({ label: "Forward", icon: "arrow-redo-outline", onPress: () => router.push({ pathname: "/forward", params: { message: m.id } }) });
+      if (m.reactions?.length) actions.push({ label: "View reactions", icon: "happy-outline", onPress: () => setTimeout(() => setReactionsFor(m), 250) });
+      const savable = m.attachments[0]?.url ?? mediaInText(m.content).urls[0];
+      if (savable && !isPendingId(m.id))
+        actions.push({
+          label: "Save to saved media",
+          icon: "bookmark-outline",
+          onPress: () =>
+            saveMediaUrl(savable)
+              .then((r) => toast(r.budget ? `Saved · ${Math.round(((r.used ?? 0) / r.budget) * 100)}% of your space used` : "Saved"))
+              .catch(() => toast("Couldn't save it. It may be too big, or your saved media is full.")),
+        });
       if (!isPendingId(m.id)) actions.push({ label: "Mark unread", icon: "mail-unread-outline", onPress: () => markUnreadFrom(m) });
       if (!isPendingId(m.id)) actions.push({ label: "Copy message link", icon: "link-outline", onPress: () => Clipboard.setStringAsync(messageLink(scope, m.id)).then(() => toast("Copied link")) });
       if (!isPendingId(m.id)) actions.push({ label: "Copy message ID", icon: "finger-print-outline", onPress: () => Clipboard.setStringAsync(m.id).then(() => toast("Copied ID")) });
@@ -335,6 +349,7 @@ export function ChatView({ scope, title, startLabel, atScreenBottom = true }: { 
               onJumpTo={jumpTo}
               onPressAuthor={onPressAuthor}
               onDoubleTap={doubleTapOn ? onDoubleTap : undefined}
+              onViewReactions={setReactionsFor}
             />
             )
           }
@@ -432,6 +447,7 @@ export function ChatView({ scope, title, startLabel, atScreenBottom = true }: { 
           ) : null
         }
       />
+      <ReactionList m={reactionsFor} scope={scope} onClose={() => setReactionsFor(null)} />
       <EmojiPicker custom visible={!!pickerFor} onClose={() => setPickerFor(null)} onPick={(e) => pickerFor && onToggleReaction(pickerFor, e)} />
     </View>
   );

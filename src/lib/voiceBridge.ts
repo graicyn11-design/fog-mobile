@@ -103,14 +103,11 @@ export const VOICE_BRIDGE = `
   };
   // Flackle's own voice settings: push to talk, its noise cancellation, which microphone.
   var applyFlackleSettings = function (vs) {
-    try {
-      var st = vs.getState();
-      if (st.setVoiceSettings) {
-        var v = { inputMode: opts.ptt ? "push_to_talk" : "voice_activity", noiseCancellation: opts.flackleNoise ? "on" : "off" };
-        if (opts.deviceId) v.inputDeviceId = opts.deviceId;
-        st.setVoiceSettings(v);
-      }
-    } catch (e) {}
+    var v = { inputMode: opts.ptt ? "push_to_talk" : "voice_activity", noiseCancellation: opts.flackleNoise ? "on" : "off", echoCancellation: !!opts.echo, autoGainControl: !!opts.agc };
+    if (opts.deviceId) v.inputDeviceId = opts.deviceId;
+    // setVoiceSettings lives in Flackle's local preferences store (not the call store).
+    if (callStore("setVoiceSettings", [v])) return;
+    try { var st = vs && vs.getState(); if (st && st.setVoiceSettings) st.setVoiceSettings(v); } catch (e) {}
   };
   var md = navigator.mediaDevices;
   if (md && md.getUserMedia) {
@@ -261,6 +258,43 @@ export const VOICE_BRIDGE = `
     return null;
   };
   var voiceStore = function () { return findExport("useVoiceStore"); };
+  // Stores whose export names are minified: found by a method they have (e.g. the local voice
+  // preferences with setUserVolume, setVoiceSettings and setUserLocallyMuted).
+  var storeCache = {};
+  var storeWith = function (method) {
+    if (storeCache[method]) return storeCache[method];
+    var r = getReq();
+    if (!r || !r.m) return null;
+    for (var id in r.m) {
+      try {
+        var src = Function.prototype.toString.call(r.m[id]);
+        if (src.indexOf(method + ":") < 0) continue;
+        var ex = r(id);
+        for (var k in ex) {
+          var v = ex[k];
+          if (v && typeof v.getState === "function") {
+            var st = v.getState();
+            if (st && typeof st[method] === "function") { storeCache[method] = v; return v; }
+          }
+        }
+      } catch (e) {}
+    }
+    return null;
+  };
+  var callStore = function (method, args) {
+    var s = storeWith(method);
+    if (!s) return false;
+    try { s.getState()[method].apply(null, args || []); return true; } catch (e) { return false; }
+  };
+  // Your per-person volumes and "mute for me" list, for the app's menus.
+  var sendUserPrefs = function () {
+    var s = storeWith("setUserVolume");
+    if (!s) return;
+    try {
+      var st = s.getState();
+      post("userprefs", { volumes: st.userVolumes || {}, muted: st.locallyMutedUserIds || [], screenVolumes: st.screenshareVolumes || {} });
+    } catch (e) {}
+  };
   var signedIn = function () { var a = findExport("useAuthStore"); try { return a && a.getState().user; } catch (e) { return null; } };
 
   var targetKey = function () { return target && (target.kind === "dm" ? target.conversationId : target.channelId); };
@@ -414,8 +448,14 @@ export const VOICE_BRIDGE = `
     // Push to talk: talking while the button is held.
     ptt: function (on) {
       var vs = voiceStore();
-      try { if (vs && vs.getState().setPttTransmitting) vs.getState().setPttTransmitting(!!on); } catch (e) {}
+      try { if (vs && vs.getState().setPttTransmitting) return vs.getState().setPttTransmitting(!!on); } catch (e) {}
+      callStore("setPttTransmitting", [!!on]);
     },
+    // Someone's volume just for you (0-300), "mute for me", and a screen share's volume.
+    userVolume: function (a) { callStore("setUserVolume", [String(a.userId), Number(a.volume)]); sendUserPrefs(); },
+    localMute: function (a) { callStore("setUserLocallyMuted", [String(a.userId), !!a.muted]) || callStore("toggleUserLocallyMuted", [String(a.userId)]); sendUserPrefs(); },
+    screenVolume: function (a) { callStore("setScreenshareVolume", [String(a.userId), Number(a.volume)]); sendUserPrefs(); },
+    userPrefs: function () { sendUserPrefs(); },
     // The microphones the call can use.
     devices: async function () {
       try {
@@ -454,7 +494,9 @@ true;
 `;
 
 export const voiceCall = (
-  fn: "join" | "leave" | "setMute" | "setDeafen" | "setVisible" | "setCamera" | "watch" | "setOptions" | "ptt" | "devices" | "shareScreen" | "screenReady" | "screenFailed",
+  fn:
+    | "join" | "leave" | "setMute" | "setDeafen" | "setVisible" | "setCamera" | "watch" | "setOptions" | "ptt" | "devices" | "shareScreen" | "screenReady" | "screenFailed"
+    | "userVolume" | "localMute" | "screenVolume" | "userPrefs",
   arg?: unknown
 ) =>
   `window.__appVoice && window.__appVoice.${fn}(${arg === undefined ? "" : JSON.stringify(arg)}); true;`;

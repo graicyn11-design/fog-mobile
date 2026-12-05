@@ -44,8 +44,24 @@ export default function VoiceScreen() {
     if (!isDm) void loadPerms(serverId);
   }, [isDm, serverId]);
 
+  const [menuPage, setMenuPage] = useState<"main" | "volume" | "screen">("main");
+  const PRESETS = [0, 25, 50, 75, 100, 125, 150, 200, 300];
   const menu = (p: VoiceParticipant): SheetAction[] => {
+    if (menuPage === "volume" || menuPage === "screen") {
+      const cur = menuPage === "volume" ? v.userVolumes[p.id] ?? 100 : v.screenVolumes[p.id] ?? 100;
+      return PRESETS.map((n) => ({
+        label: `${n}%${n === 100 ? " (normal)" : ""}${cur === n ? "  ✓" : ""}`,
+        icon: (n === 0 ? "volume-mute-outline" : n < 100 ? "volume-low-outline" : n === 100 ? "volume-medium-outline" : "volume-high-outline") as SheetAction["icon"],
+        onPress: () => (menuPage === "volume" ? v.setUserVolume(p.id, n) : v.setScreenVolume(p.id, n)),
+      }));
+    }
     const acts: SheetAction[] = [{ label: "View profile", icon: "person-circle-outline", onPress: () => showProfile({ userId: p.id, serverId: isDm ? undefined : serverId, user: { id: p.id, username: p.name, displayName: p.name, avatarUrl: p.avatarUrl } }) }];
+    if (p.id !== me?.id && here) {
+      const mutedForMe = v.localMuted.includes(p.id);
+      acts.push({ label: `Volume: ${v.userVolumes[p.id] ?? 100}%`, icon: "volume-medium-outline", onPress: () => setTimeout(() => { setMenuFor(p); setMenuPage("volume"); }, 250) });
+      acts.push({ label: mutedForMe ? "Unmute for me" : "Mute for me", icon: mutedForMe ? "mic-outline" : "mic-off-outline", onPress: () => v.setLocalMute(p.id, !mutedForMe) });
+      if (p.sharing) acts.push({ label: `Screen share volume: ${v.screenVolumes[p.id] ?? 100}%`, icon: "desktop-outline", onPress: () => setTimeout(() => { setMenuFor(p); setMenuPage("screen"); }, 250) });
+    }
     if (isDm || p.id === me?.id) return acts;
     const fail = (e: unknown) => toast(errorText(e, "Couldn't do that. You may not have permission."));
     if (can(perms, PERM.MUTE_MEMBERS)) {
@@ -115,7 +131,7 @@ export default function VoiceScreen() {
       {people.length ? (
         <ScrollView contentContainerStyle={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", rowGap: t.s(22), padding: t.s(16), paddingTop: t.s(28) }}>
           {people.map((p) => (
-            <ParticipantTile key={p.id} p={p} size={tile} onLongPress={() => setMenuFor(p)} />
+            <ParticipantTile key={p.id} p={p} size={tile} onLongPress={() => { setMenuPage("main"); setMenuFor(p); }} />
           ))}
         </ScrollView>
       ) : (
@@ -172,7 +188,12 @@ export default function VoiceScreen() {
           />
         )}
       </View>
-      <Sheet visible={!!menuFor} onClose={() => setMenuFor(null)} header={<Text style={{ color: t.c.text, fontSize: t.f(16), fontWeight: "800" }}>{menuFor?.name}</Text>} actions={menuFor ? menu(menuFor) : []} />
+      <Sheet
+        visible={!!menuFor}
+        onClose={() => { setMenuFor(null); setMenuPage("main"); }}
+        header={<Text style={{ color: t.c.text, fontSize: t.f(16), fontWeight: "800" }}>{menuPage === "volume" ? `${menuFor?.name}'s volume (just for you)` : menuPage === "screen" ? `${menuFor?.name}'s screen share volume` : menuFor?.name}</Text>}
+        actions={menuFor ? menu(menuFor) : []}
+      />
       <Sheet
         visible={!!moveFor}
         onClose={() => setMoveFor(null)}

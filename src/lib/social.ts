@@ -260,6 +260,14 @@ export async function setPinned(scope: Scope, messageId: Id, on: boolean) {
  * Searches a channel or DM. Flackle streams results as lines of JSON; each line can hold hits
  * (messages). Returns messages newest first and the cursor for older results.
  */
+/** Who reacted with an emoji (Flackle's "View Reactions"). */
+export async function loadReactionUsers(scope: Scope, messageId: Id, emoji: string): Promise<User[]> {
+  const r = rest();
+  if (!r) return [useChat.getState().me!, { id: "1001", username: "marlowe", displayName: "Marlowe" }].filter(Boolean) as User[];
+  const res: any = await r.request(`${scopeBase(scope)}/messages/${messageId}/reactions/${encodeURIComponent(emoji)}?limit=100`);
+  return listFrom(res, "users", "reactions").map((u: any) => toUser(u.user ?? u));
+}
+
 export async function searchMessages(scope: Scope, query: string, before?: string): Promise<{ messages: Message[]; cursor?: string }> {
   const key = scopeKey(scope);
   const r = rest();
@@ -469,4 +477,38 @@ export async function markChannelRead(serverId: Id, channelId: Id) {
     } catch {}
   }
   if (newest) b.markRead({ kind: "channel", serverId, channelId }, String(newest));
+}
+
+// ---------------------------------------------------------------- group DMs
+// CONFIRMED from flackle.com/app: PATCH /api/conversations/{id} (name), POST …/members
+// {member_ids} → {members}, DELETE …/members/{user}, POST …/icon (multipart image).
+
+export async function renameGroup(conversationId: Id, name: string) {
+  await rest()?.request(`/api/conversations/${conversationId}`, { method: "PATCH", ...json({ name }) });
+  useChat.setState((s) => ({ conversations: s.conversations.map((c) => (c.id === conversationId ? { ...c, name } : c)) }));
+}
+
+export async function addGroupMembers(conversationId: Id, users: User[]) {
+  const r = rest();
+  if (r) {
+    const res: any = await r.request(`/api/conversations/${conversationId}/members`, { method: "POST", ...json({ member_ids: users.map((u) => u.id) }) });
+    const members = Array.isArray(res?.members) ? res.members.map((m: any) => toUser(m.user ?? m)) : null;
+    if (members) return useChat.setState((s) => ({ conversations: s.conversations.map((c) => (c.id === conversationId ? { ...c, members } : c)) }));
+  }
+  useChat.setState((s) => ({ conversations: s.conversations.map((c) => (c.id === conversationId ? { ...c, members: [...c.members, ...users.filter((u) => !c.members.some((m) => m.id === u.id))] } : c)) }));
+}
+
+export async function removeGroupMember(conversationId: Id, userId: Id) {
+  await rest()?.call(`/api/conversations/${conversationId}/members/${userId}`, { method: "DELETE" });
+  useChat.setState((s) => ({ conversations: s.conversations.map((c) => (c.id === conversationId ? { ...c, members: c.members.filter((m) => m.id !== userId) } : c)) }));
+}
+
+export async function setGroupIcon(conversationId: Id, file: { uri: string; name: string; mimeType: string }) {
+  const r = rest();
+  let url: string | undefined = file.uri;
+  if (r) {
+    const res: any = await r.uploadFile(`/api/conversations/${conversationId}/icon`, "POST", "image", file, () => {});
+    url = res?.icon_url ?? res?.url ?? res?.conversation?.icon_url;
+  }
+  if (url) useChat.setState((s) => ({ conversations: s.conversations.map((c) => (c.id === conversationId ? { ...c, avatarUrl: url } : c)) }));
 }

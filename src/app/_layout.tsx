@@ -108,6 +108,12 @@ export default function RootLayout() {
         <Stack.Screen name="account" options={{ title: "Account" }} />
         <Stack.Screen name="voice-settings" options={{ title: "Voice" }} />
         <Stack.Screen name="report" options={{ title: "Report", presentation: "modal" }} />
+        <Stack.Screen name="security" options={{ title: "Password and security" }} />
+        <Stack.Screen name="beta-invites" options={{ title: "Beta invites" }} />
+        <Stack.Screen name="channel-permissions/[serverId]/[kind]/[id]" options={{ title: "Permissions" }} />
+        <Stack.Screen name="server-emoji/[serverId]" options={{ title: "Emoji" }} />
+        <Stack.Screen name="server-lifts/[serverId]" options={{ title: "Lifts" }} />
+        <Stack.Screen name="group/[id]" options={{ title: "Group" }} />
       </Stack>
       <SocketHost />
       <VoiceHost />

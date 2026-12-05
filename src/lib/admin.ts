@@ -217,7 +217,7 @@ export interface RoleEdit {
  * Saves role changes the way Flackle's role editor does: one batch with the updates, new roles
  * and deleted roles, each update carrying the version it was based on.
  */
-export async function saveRoles(serverId: Id, changes: { updates?: { role: RoleFull; edit: RoleEdit }[]; creates?: RoleEdit[]; deletes?: RoleFull[] }) {
+export async function saveRoles(serverId: Id, changes: { updates?: { role: RoleFull; edit: RoleEdit }[]; creates?: RoleEdit[]; deletes?: RoleFull[]; order?: Id[] }) {
   const r = rest();
   if (!r) return;
   const fields = (e: RoleEdit) => ({
@@ -232,6 +232,8 @@ export async function saveRoles(serverId: Id, changes: { updates?: { role: RoleF
     updates: (changes.updates ?? []).map(({ role, edit }) => ({ id: role.id, expected_updated_at: role.updatedAt ?? null, ...fields(edit) })),
     creates: (changes.creates ?? []).map((e, i) => ({ id: `draft:${Date.now()}${i}`, name: e.name ?? "new role", permissions: (e.permissions ?? 0n).toString(), color: e.color ?? null, hoist: !!e.hoist, mentionable: !!e.mentionable })),
     deletes: (changes.deletes ?? []).map((x) => ({ id: x.id, expected_updated_at: x.updatedAt ?? null })),
+    // New order, top role first in the list you see; Flackle wants it lowest first.
+    ...(changes.order ? { order: [...changes.order].reverse() } : {}),
   };
   const form = new FormData();
   form.append("changes", JSON.stringify(body));
@@ -508,4 +510,187 @@ export async function moveVoiceMember(serverId: Id, toChannelId: Id, userId: Id)
 
 export async function disconnectVoiceMember(serverId: Id, channelId: Id, userId: Id) {
   await rest()?.call(voicePath(serverId, channelId, userId, "disconnect"), { method: "POST" });
+}
+
+// ---------------------------------------------------------------- channel and category permissions
+
+export interface Override { kind: "role" | "user"; id: Id; name: string; allow: bigint; deny: bigint }
+export interface Overrides { overrides: Override[]; version?: string; synced: boolean }
+
+const big = (v: unknown) => {
+  try {
+    return BigInt(String(v ?? "0"));
+  } catch {
+    return 0n;
+  }
+};
+
+/** Who gets what in a channel or category (Flackle's "Advanced permissions"). */
+export async function loadOverrides(serverId: Id, kind: "channel" | "category", id: Id): Promise<Overrides> {
+  const r = rest();
+  if (!r) return { overrides: [{ kind: "role", id: "r0", name: "@everyone", allow: 0n, deny: 0n }], synced: true };
+  const j: any = await r.request(`/api/servers/${serverId}/${kind === "channel" ? "channels" : "categories"}/${id}/permissions`);
+  const roles: Override[] = (j?.role_overrides ?? []).map((o: any) => ({ kind: "role" as const, id: String(o.role_id), name: String(o.role_name ?? "role"), allow: big(o.allow), deny: big(o.deny) }));
+  const users: Override[] = (j?.user_overrides ?? []).map((o: any) => ({
+    kind: "user" as const,
+    id: String(o.user_id),
+    name: String(o.display_name ?? o.username ?? o.user?.display_name ?? o.user?.username ?? "member"),
+    allow: big(o.allow),
+    deny: big(o.deny),
+  }));
+  return { overrides: [...roles, ...users], version: j?.version != null ? String(j.version) : undefined, synced: !!j?.permission_synced };
+}
+
+export async function saveOverrides(serverId: Id, kind: "channel" | "category", id: Id, v: Overrides) {
+  const r = rest();
+  if (!r) return;
+  const body: Record<string, unknown> = {
+    version: v.version ?? null,
+    role_overrides: v.overrides.filter((o) => o.kind === "role").map((o) => ({ role_id: o.id, allow: o.allow.toString(), deny: o.deny.toString() })),
+    user_overrides: v.overrides.filter((o) => o.kind === "user").map((o) => ({ user_id: o.id, allow: o.allow.toString(), deny: o.deny.toString() })),
+  };
+  if (kind === "channel") body.permission_synced = v.synced;
+  await r.request(`/api/servers/${serverId}/${kind === "channel" ? "channels" : "categories"}/${id}/permissions`, { method: "PUT", ...json(body) });
+}
+
+// ---------------------------------------------------------------- order, channel look, slowmode
+
+/** Saves the order of channels (and which category each is in). */
+export async function reorderChannels(serverId: Id, list: { id: Id; position: number; categoryId: Id | null }[]) {
+  useChat.setState((s) => ({
+    channels: {
+      ...s.channels,
+      [serverId]: (s.channels[serverId] ?? []).map((c) => {
+        const x = list.find((y) => y.id === c.id);
+        return x ? { ...c, position: x.position, parentId: x.categoryId ?? undefined } : c;
+      }).sort((a, b) => a.position - b.position),
+    },
+  }));
+  await rest()?.request(`/api/servers/${serverId}/channels/positions`, { method: "PUT", ...json({ channels: list.map((x) => ({ id: x.id, position: x.position, category_id: x.categoryId })) }) });
+}
+
+export async function reorderCategories(serverId: Id, ids: Id[]) {
+  useChat.setState((s) => ({
+    channels: { ...s.channels, [serverId]: (s.channels[serverId] ?? []).map((c) => (c.kind === "category" && ids.includes(c.id) ? { ...c, position: ids.indexOf(c.id) } : c)) },
+  }));
+  await rest()?.request(`/api/servers/${serverId}/categories/positions`, { method: "PUT", ...json({ categories: ids.map((id, position) => ({ id, position })) }) });
+}
+
+export interface ChannelExtras { slowmode: number; icon?: string; iconColor?: string; synced?: boolean }
+
+/** Slowmode, icon and icon color (Flackle reads these from the server's channel list). */
+export async function loadChannelExtras(serverId: Id): Promise<Record<Id, ChannelExtras>> {
+  const r = rest();
+  if (!r) return {};
+  const j: any = await r.request(`/api/servers/${serverId}/channels`);
+  const out: Record<Id, ChannelExtras> = {};
+  for (const c of [...(j?.channels ?? [])]) out[String(c.id)] = { slowmode: Number(c.slowmode_seconds ?? 0), icon: str(c.icon), iconColor: str(c.icon_color), synced: !!c.permission_synced };
+  for (const c of [...(j?.categories ?? [])]) out[String(c.id)] = { slowmode: 0, icon: str(c.image_url) };
+  return out;
+}
+
+export async function updateChannelExtras(serverId: Id, channelId: Id, fields: { slowmode?: number; icon?: string | null; iconColor?: string | null }) {
+  const body: Record<string, unknown> = {};
+  if (fields.slowmode !== undefined) body.slowmode_seconds = fields.slowmode;
+  if (fields.icon !== undefined) body.icon = fields.icon;
+  if (fields.iconColor !== undefined) body.icon_color = fields.iconColor;
+  await rest()?.request(`/api/servers/${serverId}/channels/${channelId}`, { method: "PATCH", ...json(body) });
+  useChat.setState((s) => ({
+    channels: {
+      ...s.channels,
+      [serverId]: (s.channels[serverId] ?? []).map((c) => (c.id === channelId ? { ...c, ...(fields.icon !== undefined ? { icon: fields.icon ?? undefined } : {}), ...(fields.iconColor !== undefined ? { iconColor: fields.iconColor ?? undefined } : {}) } : c)),
+    },
+  }));
+}
+
+export const SLOWMODE: [number, string][] = [
+  [0, "Off"], [5, "5s"], [10, "10s"], [15, "15s"], [30, "30s"], [60, "1m"], [120, "2m"], [300, "5m"], [600, "10m"], [900, "15m"], [1800, "30m"], [3600, "1h"], [7200, "2h"], [21600, "6h"],
+];
+
+/** A category's background picture (a lifts perk): upload, remove, and its opacity. */
+export async function setCategoryImage(serverId: Id, categoryId: Id, file: { uri: string; name: string; mimeType: string } | null) {
+  const r = rest();
+  if (!r) return;
+  if (file) await r.uploadForm(`/api/servers/${serverId}/categories/${categoryId}/image`, "POST", { image: file });
+  else await r.call(`/api/servers/${serverId}/categories/${categoryId}/image`, { method: "DELETE" });
+}
+
+export async function setCategoryImageLook(serverId: Id, categoryId: Id, look: { opacity?: number; enabled?: boolean }) {
+  await rest()?.request(`/api/servers/${serverId}/categories/${categoryId}/image`, { method: "PATCH", ...json(look) });
+}
+
+// ---------------------------------------------------------------- server emoji packs
+
+export interface ServerPack { id: Id; name: string; emojis: { id: Id; name: string; url: string }[] }
+
+export async function loadServerPacks(serverId: Id): Promise<{ packs: ServerPack[]; limit?: number }> {
+  const r = rest();
+  if (!r) return { packs: [{ id: "p1", name: "Night Owls", emojis: [{ id: "9001", name: "owlwave", url: "https://cdn.flackle.com/emojis/9001" }] }], limit: 3 };
+  const j: any = await r.request(`/api/servers/${serverId}/emoji-packs`);
+  return {
+    limit: j?.pack_limit != null ? Number(j.pack_limit) : undefined,
+    packs: (j?.packs ?? []).map((p: any) => ({
+      id: String(p.id),
+      name: String(p.name ?? "Emoji"),
+      emojis: (p.emojis ?? []).map((e: any) => ({ id: String(e.id), name: String(e.name), url: String(e.url ?? `https://cdn.flackle.com/emojis/${e.id}`) })),
+    })),
+  };
+}
+
+/** A new emoji pack for a server, or a personal one (serverId null). */
+export async function createPack(serverId: Id | null, name: string): Promise<Id | undefined> {
+  const r = rest();
+  if (!r) return undefined;
+  const j: any = await r.request(serverId ? `/api/servers/${serverId}/emoji-packs` : "/api/emoji-packs", { method: "POST", ...json({ name }) });
+  return j?.id != null ? String(j.id) : j?.pack?.id != null ? String(j.pack.id) : undefined;
+}
+
+export async function renamePack(packId: Id, name: string) {
+  await rest()?.request(`/api/emoji-packs/${packId}`, { method: "PATCH", ...json({ name }) });
+}
+
+export async function deletePack(packId: Id) {
+  await rest()?.call(`/api/emoji-packs/${packId}`, { method: "DELETE" });
+}
+
+// ---------------------------------------------------------------- moderation extras
+
+/** Deletes the last `count` messages in a channel, with a reason for the audit log. */
+export async function bulkDelete(serverId: Id, channelId: Id, count: number, reason: string) {
+  const r = rest();
+  if (r) await r.request(`/api/servers/${serverId}/channels/${channelId}/messages/bulk-delete`, { method: "POST", ...json({ count, reason: reason.trim() || null }) });
+  await useChat.getState().reloadChat(`c:${serverId}:${channelId}`);
+}
+
+export interface LiftInfo { level: number; count: number; nextLevelAt?: number; supporterRoleId?: Id; inviteStyle?: { tagline?: string; accentColor?: string; backgroundUrl?: string; bannerUrl?: string } }
+
+export async function loadLiftInfo(serverId: Id): Promise<LiftInfo> {
+  const r = rest();
+  if (!r) return { level: 1, count: 3, nextLevelAt: 7 };
+  const j: any = await r.request(`/api/servers/${serverId}/lifts`);
+  const st = j?.invite_style ?? {};
+  return {
+    level: Number(j?.level ?? 0),
+    count: Number(j?.count ?? 0),
+    nextLevelAt: j?.next_level_at != null ? Number(j.next_level_at) : undefined,
+    supporterRoleId: j?.supporter_role_id != null ? String(j.supporter_role_id) : undefined,
+    inviteStyle: { tagline: str(st.tagline), accentColor: str(st.accent_color), backgroundUrl: str(st.background_url), bannerUrl: str(st.banner_url) },
+  };
+}
+
+/** The role people get automatically while they lift the server (null for none). */
+export async function setSupporterRole(serverId: Id, roleId: Id | null) {
+  await rest()?.request(`/api/servers/${serverId}/lifts/supporter-role`, { method: "PUT", ...json({ role_id: roleId }) });
+}
+
+/** How the server's invite page looks (a lifts perk): a tagline and accent color, and pictures. */
+export async function saveInviteStyle(serverId: Id, v: { tagline?: string | null; accentColor?: string | null }) {
+  await rest()?.request(`/api/servers/${serverId}/invite-style`, { method: "PATCH", ...json({ tagline: v.tagline ?? null, accent_color: v.accentColor ?? null }) });
+}
+
+export async function setInviteStyleImage(serverId: Id, kind: "background" | "banner", file: { uri: string; name: string; mimeType: string } | null) {
+  const r = rest();
+  if (!r) return;
+  if (file) await r.uploadForm(`/api/servers/${serverId}/invite-style/${kind}`, "POST", { image: file });
+  else await r.call(`/api/servers/${serverId}/invite-style/${kind}`, { method: "DELETE" });
 }

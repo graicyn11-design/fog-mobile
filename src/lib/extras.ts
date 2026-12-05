@@ -127,6 +127,9 @@ export const PERM = {
   VIEW_STATS: 1n << 24n,
   VIEW_AUDIT_LOG: 1n << 29n,
   MANAGE_EMOJI: 1n << 33n,
+  MANAGE_PERMISSIONS: 1n << 30n,
+  BULK_DELETE: 1n << 28n,
+  SAVE_MEDIA: 1n << 32n,
 } as const;
 
 export const usePerms = create<{ bySrv: Record<Id, bigint>; owner: Record<Id, boolean> }>()(() => ({ bySrv: {}, owner: {} }));
@@ -268,6 +271,14 @@ export async function loadSaved(cursor?: string): Promise<{ items: SavedItem[]; 
     };
   }).filter((x) => x.url);
   return { items, cursor: res?.next_cursor ?? res?.cursor ?? undefined, used: Number(res?.used) || undefined, budget: Number(res?.budget) || undefined };
+}
+
+/** Saves a photo, video or file from a message to your saved media (Flackle's POST /api/media/save {url}). */
+export async function saveMediaUrl(url: string): Promise<{ used?: number; budget?: number }> {
+  const r = rest();
+  if (!r) return {};
+  const j: any = await r.request("/api/media/save", { method: "POST", ...json({ url }) });
+  return { used: j?.used != null ? Number(j.used) : undefined, budget: j?.budget != null ? Number(j.budget) : undefined };
 }
 
 export async function unsaveMedia(item: SavedItem) {

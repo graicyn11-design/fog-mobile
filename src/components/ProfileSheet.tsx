@@ -1,6 +1,7 @@
 // Someone's profile, Discord-style: banner, avatar with online status, names, custom status, bio,
 // roles in this server, dates, and buttons to message or call them. Opens from avatars and names.
 
+import * as Clipboard from "expo-clipboard";
 import { Image } from "expo-image";
 import { router } from "expo-router";
 import { useEffect, useState } from "react";
@@ -250,6 +251,7 @@ export function ProfileSheet() {
                   <SmallAction icon="person-add-outline" label="Add friend" onPress={() => friends.add(user.username).then(toast)} />
                 ) : null}
                 {!friends.blocked.some((u) => u.id === uid) ? <SmallAction icon="ban-outline" label="Block" danger onPress={() => friends.block(uid).then(() => toast(`Blocked ${user.displayName}`))} /> : null}
+                <SmallAction icon="link-outline" label="Copy profile link" onPress={() => Clipboard.setStringAsync(`https://flackle.com/u/${user.username}`).then(() => toast("Copied profile link"))} />
                 <SmallAction icon="flag-outline" label="Report" danger onPress={() => { close(); router.push({ pathname: "/report", params: { kind: "user", userId: uid, name: user.displayName } }); }} />
               </View>
             ) : null}

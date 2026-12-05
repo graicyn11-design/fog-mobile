@@ -96,6 +96,23 @@ These notes come from Fog Client's injected scripts (`core.js`, `message-logger.
 - **Message links:** `https://flackle.com/app/channels/{s}/{c}#message-{id}` and `/app/conversations/{id}#message-{id}`. "Mark as Unread" is local in the web app.
 - **Voice store:** `setVoiceSettings({ inputMode: "voice_activity" | "push_to_talk", noiseCancellation: "on" | "off", inputDeviceId })`, `setPttTransmitting(bool)`, and screen sharing through `mediaSession.startScreenshare()` / `stopScreenshare()` (which call `getDisplayMedia`).
 
+### Security, permissions and the rest (confirmed December 4, 2026)
+
+- **Password and email:** `POST /api/auth/change-password {current_password, new_password}`; `POST /api/auth/change-email {new_email, password}`.
+- **Two-factor:** `GET /api/auth/2fa` → `{available, enabled, pending, backup_codes_remaining}`; `POST …/2fa/setup {password}` → `{secret, qr_svg}`; `POST …/2fa/confirm {code}` → `{backup_codes}`; `POST …/2fa/disable {password, code | backup_code}`; `POST …/2fa/backup-codes {password, code}`.
+- **Sessions:** `GET /api/auth/sessions` → `{sessions: [{id, ip_address, user_agent, location, created_at, last_used_at, current}]}`; `DELETE /api/auth/sessions/{id}`. Events: `GET /api/auth/security-events` → `{events: [{event_type, user_agent, created_at}]}`, `POST …/clear`.
+- **Permission overrides:** `GET|PUT /api/servers/{s}/channels/{c}/permissions` (or `/categories/{k}/permissions`) → `{role_overrides: [{role_id, role_name, allow, deny}], user_overrides: [{user_id, allow, deny}], version, permission_synced}`; PUT sends the same lists, `version`, and for channels `permission_synced`.
+- **Order:** `PUT /api/servers/{s}/channels/positions {channels: [{id, position, category_id}]}`, `PUT …/categories/positions {categories: [{id, position}]}`; roles in the batch's `order` (lowest first).
+- **Channel look:** `PATCH /api/servers/{s}/channels/{c} {icon, icon_color, slowmode_seconds}`; icons are Heroicons names ("FireIcon"). Category pictures: `POST|DELETE /api/servers/{s}/categories/{k}/image` (multipart `image`), `PATCH` the same path `{opacity, enabled}`.
+- **Emoji packs:** `GET|POST /api/servers/{s}/emoji-packs {name}` → `{packs, pack_limit}`; personal: `POST /api/emoji-packs {name}`; `PATCH|DELETE /api/emoji-packs/{id}`.
+- **Bulk delete:** `POST /api/servers/{s}/channels/{c}/messages/bulk-delete {count, reason}`.
+- **Lifts:** `GET /api/servers/{s}/lifts` → `{level, count, next_level_at, levels, supporter_role_id, invite_style}`; `PUT …/lifts/supporter-role {role_id}`; `GET …/lifts/supporters`. Invite page look: `/api/servers/{s}/invite-style` (tagline, accent color, background and banner).
+- **Reactions list:** `GET {chat}/messages/{m}/reactions/{emoji}?limit=`.
+- **Saved media:** `POST /api/media/save {url}` and `/api/media/unsave {url}` → `{used, budget}`.
+- **Group DMs:** `PATCH /api/conversations/{id} {name}`, `POST …/members {member_ids}` → `{members}`, `DELETE …/members/{user}`, `POST …/icon`.
+- **Calls:** per-person volume (0–300, 100 normal), "mute for me" and screen share volume live in the web app's local preferences store (`setUserVolume`, `setUserLocallyMuted`, `setScreenshareVolume`, `setVoiceSettings`), found by method name since its export name is minified.
+- **Closed beta:** `GET /api/invites` → `{access {can_invite, invites_paused, quota, reserved, is_admin}, invites, joined}`; `POST /api/invites {max_uses, grants_root}`; `DELETE /api/invites/{code}`. Profile links: `https://flackle.com/u/{username}`.
+
 ## WebSocket: `wss://ws.flackle.com/ws`
 
 Frames are JSON `{ type, payload }`.

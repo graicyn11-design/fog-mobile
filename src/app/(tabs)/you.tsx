@@ -267,7 +267,9 @@ export default function YouTab() {
           <Row icon="mic-outline" label="Voice" note="Push to talk, noise suppression, microphone and speaker" onPress={() => router.push("/voice-settings")} />
           <Row icon="happy-outline" label="Emoji" note="Packs and favorites" onPress={() => router.push("/emoji-packs")} />
           <Row icon="film-outline" label="GIF folders" onPress={() => router.push("/gif-folders")} />
+          <Row icon="lock-closed-outline" label="Password and security" note="Password, email, two-factor login, devices" onPress={() => router.push("/security")} />
           <Row icon="person-circle-outline" label="Account" note="Standing, your data, membership, deleting your account" onPress={() => router.push("/account")} />
+          <Row icon="ticket-outline" label="Beta invites" note="Invite codes for Flackle's closed beta" onPress={() => router.push("/beta-invites")} />
         </Section>
         <Sheet
           visible={statusOpen}

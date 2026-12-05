@@ -184,7 +184,8 @@ export default function ServerSettings() {
         <Row icon="person-add-outline" label="Invites" note={can(perms, PERM.MANAGE_SERVER) || owner ? "Make, see and revoke invites, and your custom invite link" : "Make an invite"} onPress={() => router.push({ pathname: "/server-invites/[serverId]", params: { serverId } })} />
         {can(perms, PERM.BAN) || owner ? <Row icon="hammer-outline" label="Bans" onPress={() => router.push({ pathname: "/bans/[serverId]", params: { serverId } })} /> : null}
         {can(perms, PERM.VIEW_AUDIT_LOG) || owner ? <Row icon="document-text-outline" label="Audit log" note="Who changed what" onPress={() => router.push({ pathname: "/audit-log/[serverId]", params: { serverId } })} /> : null}
-        <Row icon="rocket-outline" label="Lifts" note="Lift this server" onPress={() => router.push({ pathname: "/lifts", params: { server: serverId } })} />
+        {can(perms, PERM.MANAGE_EMOJI) || owner ? <Row icon="happy-outline" label="Emoji" note="The server's emoji packs" onPress={() => router.push({ pathname: "/server-emoji/[serverId]", params: { serverId } })} /> : null}
+        <Row icon="rocket-outline" label="Lifts" note={manage ? "Level, lifter role and invite page" : "Lift this server"} onPress={() => (manage ? router.push({ pathname: "/server-lifts/[serverId]", params: { serverId } }) : router.push({ pathname: "/lifts", params: { server: serverId } }))} />
       </Section>
 
       {owner ? (

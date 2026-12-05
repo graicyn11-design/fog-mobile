@@ -25,6 +25,7 @@ import { can, leaveServer, loadChannelSettings, loadPerms, PERM, useChannelPrefs
 import { toast } from "../lib/toast";
 import { createServerFolder, deleteServerFolder, editServerFolder, FOLDER_COLORS, moveServerToFolder } from "../lib/account";
 import type { ServerFolder } from "../lib/flackle/types";
+import { channelIcon } from "../lib/channelIcons";
 import { Prompt } from "./Prompt";
 import { Avatar, Badge, Button, EmptyState, Icon, Loading, PresenceAvatar, type IconName } from "./ui";
 
@@ -408,7 +409,11 @@ export function ChannelList({ onOpen, activeChannelId }: { onOpen: (c: Channel) 
                 accessibilityRole="button"
                 accessibilityLabel={`${voice ? "Voice channel" : "Channel"} ${item.name}${pings ? `, ${pings} ${pings === 1 ? "mention" : "mentions"}` : n ? ", unread" : ""}`}
               >
-                <Icon name={voice ? "volume-medium-outline" : item.kind === "stats" ? "stats-chart-outline" : "chatbox-outline"} size={19} color={n || active ? t.c.text : t.c.textFaint} />
+                <Icon
+                  name={(channelIcon(item.icon) ?? (voice ? "volume-medium-outline" : item.kind === "stats" ? "stats-chart-outline" : "chatbox-outline")) as IconName}
+                  size={19}
+                  color={item.iconColor ?? (n || active ? t.c.text : t.c.textFaint)}
+                />
                 <Text style={{ flex: 1, color: n || active ? t.c.text : t.c.textMuted, fontSize: t.f(15.5), fontWeight: n ? "700" : "500" }} numberOfLines={1}>
                   {item.name}
                 </Text>

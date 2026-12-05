@@ -41,7 +41,7 @@ function Progress({ value, t }: { value: number; t: Theme }) {
   );
 }
 
-function Reactions({ m, t, onToggle, onAdd }: { m: Message; t: Theme; onToggle: (m: Message, e: string) => void; onAdd: (m: Message) => void }) {
+function Reactions({ m, t, onToggle, onAdd, onView }: { m: Message; t: Theme; onToggle: (m: Message, e: string) => void; onAdd: (m: Message) => void; onView?: (m: Message) => void }) {
   if (!m.reactions?.length) return null;
   return (
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: t.s(6), marginTop: t.s(5) }}>
@@ -49,6 +49,7 @@ function Reactions({ m, t, onToggle, onAdd }: { m: Message; t: Theme; onToggle: 
         <Pressable
           key={r.emoji}
           onPress={() => onToggle(m, r.emoji)}
+          onLongPress={onView ? () => onView(m) : undefined}
           accessibilityLabel={`${r.emoji} ${r.count}${r.me ? ", you reacted" : ""}`}
           style={({ pressed }) => ({
             flexDirection: "row", alignItems: "center", gap: t.s(5), paddingHorizontal: t.s(8), height: t.s(28), borderRadius: t.s(14),
@@ -272,13 +273,14 @@ function SystemRow({ m, t, onPressAuthor, onJumpTo, onLongPress, meId }: { m: Me
 }
 
 export const MessageRow = memo(function MessageRow({
-  m, flags, t, myName, meId, onLongPress, onPressFailed, onToggleReaction, onAddReaction, onJumpTo, onDoubleTap, onPressAuthor,
+  m, flags, t, myName, meId, onLongPress, onPressFailed, onToggleReaction, onAddReaction, onJumpTo, onDoubleTap, onPressAuthor, onViewReactions,
 }: {
   m: Message;
   flags: RowFlags;
   t: Theme;
   myName?: string;
   meId?: string;
+  onViewReactions?: (m: Message) => void;
   onLongPress: (m: Message) => void;
   onPressFailed: (m: Message) => void;
   onToggleReaction: (m: Message, emoji: string) => void;
@@ -458,7 +460,7 @@ export const MessageRow = memo(function MessageRow({
                 <Text style={{ color: t.c.textFaint, fontSize: t.f(11) }}>(edited)</Text>
               )
             ) : null}
-            <Reactions m={m} t={t} onToggle={onToggleReaction} onAdd={onAddReaction} />
+            <Reactions m={m} t={t} onToggle={onToggleReaction} onAdd={onAddReaction} onView={onViewReactions} />
             {m.failed ? (
               <Text style={{ color: t.c.danger, fontSize: t.f(12.5), marginTop: t.s(2) }}>
                 {m.failReason?.startsWith("HTTP") || m.failReason?.startsWith("Upload") ? "Upload failed. Tap to retry." : "Didn't send. Tap to retry."}

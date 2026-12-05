@@ -54,6 +54,11 @@ export default function DmScreen() {
               <Pressable onPress={() => openPins(`d:${id}`, name)} hitSlop={8} accessibilityLabel="Pinned messages">
                 <Icon name="pin-outline" size={21} color={t.c.textMuted} />
               </Pressable>
+              {conv && conv.members.length > 2 ? (
+                <Pressable onPress={() => router.push({ pathname: "/group/[id]", params: { id } })} hitSlop={8} accessibilityLabel="Group settings">
+                  <Icon name="people-outline" size={21} color={t.c.textMuted} />
+                </Pressable>
+              ) : null}
               <Pressable onPress={startCall} hitSlop={10} accessibilityLabel={inThisCall ? "Open call" : `Call ${name}`} style={{ paddingRight: t.s(4) }}>
                 <Icon name={inThisCall ? "call" : "call-outline"} size={22} color={inThisCall ? t.c.success : t.c.text} />
               </Pressable>

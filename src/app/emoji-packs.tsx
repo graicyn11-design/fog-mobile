@@ -9,7 +9,9 @@ import { ActivityIndicator, Alert, Platform, Pressable, Text, View } from "react
 import { Field, FormScreen, Pill, Section, SwitchRow } from "../components/Form";
 import { Avatar } from "../components/ui";
 import { deleteEmoji, uploadEmoji, useEmojiPacks, type EmojiPack } from "../lib/account";
-import { errorText } from "../lib/admin";
+import { createPack, errorText } from "../lib/admin";
+import { Prompt } from "../components/Prompt";
+import { Button } from "../components/ui";
 import { emojiToken } from "../lib/customEmoji";
 import { useTheme } from "../lib/theme/useTheme";
 import { toast } from "../lib/toast";
@@ -19,6 +21,7 @@ export default function EmojiPacks() {
   const t = useTheme();
   const e = useEmojiPacks();
   const [open, setOpen] = useState<string | null>(null);
+  const [naming, setNaming] = useState(false);
 
   useEffect(() => {
     void useEmojiPacks.getState().load(true);
@@ -44,6 +47,18 @@ export default function EmojiPacks() {
         )}
       </Section>
 
+      <View style={{ paddingHorizontal: t.s(14), paddingTop: t.s(14) }}>
+        <Button title="Create a personal pack" icon="add" kind="secondary" onPress={() => setNaming(true)} />
+        {e.personalLimit != null ? <Text style={{ color: t.c.textFaint, fontSize: t.f(12.5), marginTop: t.s(6) }}>You can have {e.personalLimit} personal pack{e.personalLimit === 1 ? "" : "s"}.</Text> : null}
+      </View>
+      <Prompt
+        visible={naming}
+        title="New emoji pack"
+        placeholder="Pack name"
+        submitLabel="Create"
+        onClose={() => setNaming(false)}
+        onSubmit={(name) => createPack(null, name).then(() => e.load(true)).then(() => toast("Pack created")).catch((err) => toast(errorText(err, "Couldn't make the pack.")))}
+      />
       <Section title="Packs">
         <SwitchRow label="Add packs from servers I join" value={e.autoSubscribe} onChange={(v) => e.saveSettings({ autoSubscribe: v }).catch(() => toast("Couldn't save."))} />
         <SwitchRow label="Add new packs from my servers" value={e.autoSubscribeNew} onChange={(v) => e.saveSettings({ autoSubscribeNew: v }).catch(() => toast("Couldn't save."))} />

@@ -99,6 +99,13 @@ interface VoiceStore {
   loadMics(): void;
   /** Sends the voice settings (echo, noise, gain, push to talk, mic, speaker) to the call. */
   applyOptions(): void;
+  /** Per-person volumes (percent, 100 = normal) and who you've muted just for yourself. */
+  userVolumes: Record<string, number>;
+  localMuted: string[];
+  screenVolumes: Record<string, number>;
+  setUserVolume(userId: string, volume: number): void;
+  setLocalMute(userId: string, muted: boolean): void;
+  setScreenVolume(userId: string, volume: number): void;
   setShowPage(v: boolean): void;
   retry(): void;
   onBridge(type: string, data: any): void;
@@ -234,6 +241,9 @@ export const useVoice = create<VoiceStore>()((set, get) => {
     sharing: false,
     talking: false,
     mics: [],
+    userVolumes: {},
+    localMuted: [],
+    screenVolumes: {},
     session: 0,
     muted: false,
     deafened: false,
@@ -333,6 +343,21 @@ export const useVoice = create<VoiceStore>()((set, get) => {
       } else run(voiceCall("shareScreen", true));
     },
 
+    setUserVolume(userId, volume) {
+      set((st) => ({ userVolumes: { ...st.userVolumes, [userId]: volume } }));
+      if (!get().demo) run(voiceCall("userVolume", { userId, volume }));
+    },
+
+    setLocalMute(userId, muted) {
+      set((st) => ({ localMuted: muted ? [...st.localMuted.filter((x) => x !== userId), userId] : st.localMuted.filter((x) => x !== userId) }));
+      if (!get().demo) run(voiceCall("localMute", { userId, muted }));
+    },
+
+    setScreenVolume(userId, volume) {
+      set((st) => ({ screenVolumes: { ...st.screenVolumes, [userId]: volume } }));
+      if (!get().demo) run(voiceCall("screenVolume", { userId, volume }));
+    },
+
     setTalking(on) {
       if (get().talking === on) return;
       set({ talking: on });
@@ -419,12 +444,20 @@ export const useVoice = create<VoiceStore>()((set, get) => {
           if (s.sharing) toast("Screen sharing stopped");
           stopSharing();
           return;
+        case "userprefs":
+          set({
+            userVolumes: Object.fromEntries(Object.entries(data?.volumes ?? {}).map(([k, v]) => [String(k), Number(v)])),
+            localMuted: Array.isArray(data?.muted) ? data.muted.map(String) : [],
+            screenVolumes: Object.fromEntries(Object.entries(data?.screenVolumes ?? {}).map(([k, v]) => [String(k), Number(v)])),
+          });
+          return;
         case "devices":
           set({ mics: Array.isArray(data?.inputs) ? data.inputs.map((d: any) => ({ id: String(d.id), label: String(d.label || "Microphone") })) : [] });
           return;
         case "state":
           if (data.state === "connected") {
             run(voiceCall("setOptions", options()));
+            run(voiceCall("userPrefs"));
             applyRoute();
             try {
               keepAliveNative?.boostWebViews();

@@ -22,6 +22,20 @@ export default function RolesScreen() {
     void reload();
   }, [serverId]);
 
+  // Higher roles win; the arrows move a role up or down the list (Flackle saves the new order).
+  const move = (i: number, d: number) => {
+    if (!roles) return;
+    const list = roles.filter((r) => !r.everyone);
+    const j = i + d;
+    if (j < 0 || j >= list.length) return;
+    const next = [...list];
+    [next[i], next[j]] = [next[j], next[i]];
+    setRoles([...next, ...roles.filter((r) => r.everyone)]);
+    saveRoles(serverId, { order: next.map((r) => r.id) })
+      .then(reload)
+      .catch((e) => { toast(errorText(e, "Couldn't move it. You can only move roles below your own.")); void reload(); });
+  };
+
   if (open) return <RoleEditor serverId={serverId} role={open === "new" ? null : open} onDone={(changed) => { setOpen(null); if (changed) void reload(); }} />;
 
   return (
@@ -35,9 +49,21 @@ export default function RolesScreen() {
             <Button title="Create role" icon="add" onPress={() => setOpen("new")} />
           </View>
           <Section title={`${roles.length} roles`} note="Roles higher up win: their color shows, and they can manage the roles below them.">
-            {roles.map((r) => (
+            {roles.map((r, i) => (
               <Row
                 key={r.id}
+                right={
+                  r.everyone ? undefined : (
+                    <View style={{ flexDirection: "row" }}>
+                      <Pressable onPress={() => move(i, -1)} disabled={i === 0} hitSlop={6} accessibilityLabel="Move up" style={{ padding: t.s(6), opacity: i === 0 ? 0.25 : 1 }}>
+                        <Icon name="arrow-up" size={18} color={t.c.textMuted} />
+                      </Pressable>
+                      <Pressable onPress={() => move(i, 1)} disabled={roles[i + 1]?.everyone !== false} hitSlop={6} accessibilityLabel="Move down" style={{ padding: t.s(6), opacity: roles[i + 1]?.everyone !== false ? 0.25 : 1 }}>
+                        <Icon name="arrow-down" size={18} color={t.c.textMuted} />
+                      </Pressable>
+                    </View>
+                  )
+                }
                 left={<View style={{ width: t.s(14), height: t.s(14), borderRadius: t.s(7), backgroundColor: r.color ?? t.c.textFaint }} />}
                 label={r.everyone ? "@everyone" : `${r.iconEmoji ? r.iconEmoji + " " : ""}${r.name}`}
                 note={r.everyone ? "Everyone in the server" : [r.hoist ? "Shown separately" : null, r.mentionable ? "Mentionable" : null, (r.permissions & 8192n) !== 0n ? "Administrator" : null].filter(Boolean).join(" · ") || undefined}
